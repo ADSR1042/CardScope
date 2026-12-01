@@ -4,6 +4,7 @@ import { Button } from '../../components/ui/button';
 
 export function Enrollment({ code }: { code: string }) {
   const [copied, setCopied] = useState(false);
+  const [failed, setFailed] = useState(false);
   return (
     <div className="enrollment">
       <label>一次性接入码</label>
@@ -14,13 +15,16 @@ export function Enrollment({ code }: { code: string }) {
           try {
             await navigator.clipboard.writeText(code);
             setCopied(true);
+            setFailed(false);
           } catch {
             setCopied(false);
+            setFailed(true);
           }
         }}
       >
         {copied ? <Check size={15} /> : <Copy size={15} />}复制接入码
       </Button>
+      {failed && <p role="status">复制未成功，请选中上方接入码手动复制。</p>}
       <ol>
         <li>
           将 <b>gpu-agent</b> 放到服务器用户目录。

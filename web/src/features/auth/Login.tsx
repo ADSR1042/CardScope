@@ -30,7 +30,7 @@ export function Login({ onLogin }: { onLogin: (u: User) => void }) {
       </div>
       <div className="login-panel">
         <div className="login-form">
-          <h2>欢迎回来</h2>
+          <h2>登录 CardScope</h2>
           <p className="muted">登录 GPU 监控面板</p>
           <form
             onSubmit={async (e) => {

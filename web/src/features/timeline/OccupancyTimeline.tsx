@@ -58,7 +58,13 @@ type Detail = { card: Card; run: Run; x: number; top: number; bottom: number; pi
 const hours = (seconds: number) =>
   (seconds / 3600).toLocaleString('zh-CN', { maximumFractionDigits: 2 });
 
-export function OccupancyTimeline({ nodes }: { nodes: Node[] }) {
+export function OccupancyTimeline({
+  nodes,
+  onGPU,
+}: {
+  nodes: Node[];
+  onGPU: (node: string, uuid: string) => void;
+}) {
   const [view, setView] = useState<'users' | 'resources'>('resources');
   const [period, setPeriod] = useState('1'),
     [selectedNodes, setSelectedNodes] = useState<string[]>([]);
@@ -157,17 +163,20 @@ export function OccupancyTimeline({ nodes }: { nodes: Node[] }) {
     .split(/[\s,，]+/)
     .filter(Boolean);
   const matches = (r: Run) =>
-    selectedNodes.length > 0 ||
-    !wanted.length ||
-    wanted.includes(label(r).toLowerCase()) ||
-    wanted.includes(r.user_id);
+    !wanted.length || wanted.includes(label(r).toLowerCase()) || wanted.includes(r.user_id);
   const names = [
     ...new Set((data?.gpus || []).flatMap((g) => g.runs.filter(matches).map(label))),
   ].sort();
-  const cards = (data?.gpus || []).map((card) => ({
-    ...card,
-    runs: card.runs.filter(matches),
-  }));
+  const cards = useMemo(
+    () =>
+      (data?.gpus || [])
+        .map((card) => ({
+          ...card,
+          runs: card.runs.filter(matches),
+        }))
+        .filter((card) => !wanted.length || card.runs.length > 0),
+    [data, users],
+  );
   const machines = [...new Set(cards.map((g) => g.node))].map((id) => ({
     id,
     name: cards.find((g) => g.node === id)!.node_name,
@@ -228,7 +237,7 @@ export function OccupancyTimeline({ nodes }: { nodes: Node[] }) {
             ))}
           </div>
         </details>
-        {selectedNodes.length === 0 && view === 'users' && (
+        {
           <input
             aria-label="时间轴用户"
             placeholder="用户名或 UID，用空格分隔；留空显示全部"
@@ -238,7 +247,7 @@ export function OccupancyTimeline({ nodes }: { nodes: Node[] }) {
               setDetail(null);
             }}
           />
-        )}
+        }
         <Button variant="outline" disabled={busy} onClick={() => setRevision((x) => x + 1)}>
           <RefreshCw size={14} className={busy ? 'timeline-spin' : undefined} />
           刷新
@@ -266,6 +275,23 @@ export function OccupancyTimeline({ nodes }: { nodes: Node[] }) {
           资源使用
         </button>
       </div>
+      {(selectedNodes.length > 0 || users) && (
+        <div className="filter-result">
+          <span>
+            {selectedNodes.length || nodes.length} 台机器范围 ·{' '}
+            {data ? cards.length + ' 张匹配卡' : '读取中'}
+          </span>
+          <button
+            className="dash-link"
+            onClick={() => {
+              setSelectedNodes([]);
+              setUsers('');
+            }}
+          >
+            清除机器和用户筛选
+          </button>
+        </div>
+      )}
       {period === 'custom' && (
         <div className="filters">
           <label className="form-field">
@@ -326,7 +352,7 @@ export function OccupancyTimeline({ nodes }: { nodes: Node[] }) {
             {formatDateTime(data.from)} — {formatDateTime(data.to)}
           </div>
           {view === 'resources' ? (
-            <ResourceTimeline data={data} nodes={nodes} paint={paint} />
+            <ResourceTimeline data={data} cards={cards} nodes={nodes} paint={paint} onGPU={onGPU} />
           ) : (
             <>
               <div className="timeline-legend" aria-label="用户图例">

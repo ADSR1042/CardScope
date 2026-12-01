@@ -27,7 +27,13 @@ function reason(e: Entry) {
   return label(e.reason);
 }
 
-export function IncidentLog({ nodes }: { nodes: Node[] }) {
+export function IncidentLog({
+  nodes,
+  onGPU,
+}: {
+  nodes: Node[];
+  onGPU: (node: string, uuid: string) => void;
+}) {
   const [node, setNode] = useState(''),
     [active, setActive] = useState('all');
   const [pages, setPages] = useState<number[]>([]),
@@ -113,13 +119,29 @@ export function IncidentLog({ nodes }: { nodes: Node[] }) {
                   {e.prior && <small>首次观测时已存在</small>}
                 </td>
                 <td>
-                  {e.name} · GPU {e.index}
+                  {nodes
+                    .find((n) => n.id === e.node)
+                    ?.snapshot.gpus?.some((g) => g.uuid === e.uuid) ? (
+                    <button className="dash-link" onClick={() => onGPU(e.node, e.uuid)}>
+                      {e.name} · GPU {e.index} ↗
+                    </button>
+                  ) : (
+                    <span>
+                      {e.name} · GPU {e.index}
+                    </span>
+                  )}
                   <small className="mono" title={e.uuid}>
                     {e.uuid}
                   </small>
                 </td>
                 <td>{reason(e)}</td>
-                <td>{e.ended ? formatDateTime(e.ended) : '尚未解除'}</td>
+                <td>
+                  {e.ended ? (
+                    formatDateTime(e.ended)
+                  ) : (
+                    <span className="incident-open">尚未解除</span>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>

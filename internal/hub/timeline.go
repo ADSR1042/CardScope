@@ -15,13 +15,40 @@ type timelineRun struct {
 	To      int64   `json:"to"`
 	Seconds float64 `json:"seconds"`
 }
+type timelineIncident struct {
+	Reason string `json:"reason"`
+	Opened int64  `json:"opened"`
+	Ended  *int64 `json:"ended"`
+	Prior  bool   `json:"prior"`
+}
 type timelineGPU struct {
+	Incidents []timelineIncident `json:"incidents,omitempty"`
 	Node      string             `json:"node"`
 	NodeName  string             `json:"node_name"`
 	UUID      string             `json:"uuid"`
 	Model     string             `json:"model"`
 	Runs      []timelineRun      `json:"runs"`
 	Resources *timelineResources `json:"resources,omitempty"`
+}
+
+func (h *Hub) timelineIncidents(ctx context.Context, gpus []timelineGPU, positions map[[2]string]int, from, to int64, nodeArgs []any, nodeFilter string) error {
+	args := append([]any{to, from}, nodeArgs...)
+	rows, err := h.readers.QueryContext(ctx, "SELECT node,uuid,reason,opened,ended,prior FROM gpu_incidents WHERE opened < ? AND (ended IS NULL OR ended > ?)"+nodeFilter+" ORDER BY opened,id", args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var node, uuid string
+		var episode timelineIncident
+		if err := rows.Scan(&node, &uuid, &episode.Reason, &episode.Opened, &episode.Ended, &episode.Prior); err != nil {
+			return err
+		}
+		if i, ok := positions[[2]string{node, uuid}]; ok {
+			gpus[i].Incidents = append(gpus[i].Incidents, episode)
+		}
+	}
+	return rows.Err()
 }
 
 // Consecutive occupied buckets are merged, never bridged across missing buckets.
@@ -150,6 +177,10 @@ func (h *Hub) timeline(w http.ResponseWriter, r *http.Request) {
 	}
 	rows.Close()
 	if r.URL.Query().Get("metrics") == "1" {
+		if e := h.timelineIncidents(ctx, gpus, positions, from, to, nodeArgs, runFilter); e != nil {
+			fail(w, 500, "异常时段查询失败")
+			return
+		}
 		if e := h.timelineMetrics(ctx, gpus, positions, from, to, res, nodeArgs, runFilter); e != nil {
 			fail(w, 500, "资源趋势查询失败，请缩小时间范围后重试")
 			return

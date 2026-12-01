@@ -19,14 +19,16 @@ import type { GPU, Node } from '../../types';
 export function NodeCard({
   node: n,
   fullNode,
+  initiallyExpanded = false,
   onGPU,
 }: {
   node: Node;
   fullNode: Node;
+  initiallyExpanded?: boolean;
   onGPU: (g: GPU) => void;
 }) {
   const [expanded, setExpanded] = useState(false),
-    [collapsed, setCollapsed] = useState(true);
+    [collapsed, setCollapsed] = useState(!initiallyExpanded);
   const cards = detectedGPUs(fullNode);
   const detectedCount = cards.length;
   const faults = cards.filter(bad).length;
@@ -79,8 +81,7 @@ export function NodeCard({
               {s.wsl && <Badge>WSL</Badge>}
             </h3>
             <p>
-              {n.snapshot.hostname || '等待客户端连接'} <span>·</span>{' '}
-              {detectedCount} 张 GPU{' '}
+              {n.snapshot.hostname || '等待客户端连接'} <span>·</span> {detectedCount} 张 GPU{' '}
               {fullNode.expected > detectedCount && (
                 <span className="error-text"> / 预期 {fullNode.expected} 张</span>
               )}
@@ -103,7 +104,11 @@ export function NodeCard({
           <span>
             占用 <strong>{busyCards}</strong>
           </span>
-          {faults > 0 && <span>异常 <strong>{faults}</strong></span>}
+          {faults > 0 && (
+            <span>
+              异常 <strong>{faults}</strong>
+            </span>
+          )}
           {unknownCards > 0 && (
             <span>
               未知 <strong>{unknownCards}</strong>
@@ -139,7 +144,9 @@ export function NodeCard({
             return (
               <button className="gpu-row" key={g.uuid} onClick={() => onGPU(g)}>
                 <div className="gpu-name">
-                  <span className="gpu-index">{g.status === 'not_detected' ? '缺失' : String(g.index).padStart(2, '0')}</span>
+                  <span className="gpu-index">
+                    {g.status === 'not_detected' ? '缺失' : String(g.index).padStart(2, '0')}
+                  </span>
                   <span>
                     <strong>{g.name.replace('NVIDIA ', '')}</strong>
                     <small>
@@ -161,7 +168,7 @@ export function NodeCard({
                     {g.memory_used == null ? '—' : fmt(g.memory_used / 1024 ** 3, 1)}
                     <span>
                       {' '}
-                      / {g.memory_total == null ? '—' : fmt(g.memory_total / 1024 ** 3, 1)} GB
+                      / {g.memory_total == null ? '—' : fmt(g.memory_total / 1024 ** 3, 1)} GiB
                     </span>
                   </div>
                   <Meter

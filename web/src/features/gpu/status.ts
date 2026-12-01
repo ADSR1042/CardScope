@@ -6,7 +6,7 @@ export const capacityKey = (g: GPU) =>
   g.memory_total != null && Number.isFinite(g.memory_total) && g.memory_total > 0
     ? String(Math.max(1, Math.round(g.memory_total / 1024 ** 3)))
     : 'unknown';
-export const capacityLabel = (key: string) => (key === 'unknown' ? '显存未知' : `${key} GB`);
+export const capacityLabel = (key: string) => (key === 'unknown' ? '显存未知' : `${key} GiB`);
 
 export const users = (g: GPU) => [...new Set((g.processes || []).map((p) => p.user || '未知'))];
 export const idle = (g: GPU, n: Node) =>
@@ -47,26 +47,41 @@ export const issueLabels = {
 } as const;
 type IssueKind = keyof typeof issueLabels;
 const categories: Record<string, IssueKind> = {
-  high_temperature: 'thermal', ecc_errors_observed: 'ecc', uncorrectable_ecc: 'ecc',
-  gpu_lost: 'driver_lost', not_detected: 'missing', timeout: 'unresponsive',
-  reset_required: 'recovery', reboot_required: 'recovery', drain_p2p: 'recovery',
-  drain_reset: 'recovery', recover_imex: 'recovery', bus_reset: 'recovery',
-  system_reboot: 'recovery', recovery_required: 'recovery',
+  high_temperature: 'thermal',
+  ecc_errors_observed: 'ecc',
+  uncorrectable_ecc: 'ecc',
+  gpu_lost: 'driver_lost',
+  not_detected: 'missing',
+  timeout: 'unresponsive',
+  reset_required: 'recovery',
+  reboot_required: 'recovery',
+  drain_p2p: 'recovery',
+  drain_reset: 'recovery',
+  recover_imex: 'recovery',
+  bus_reset: 'recovery',
+  system_reboot: 'recovery',
+  recovery_required: 'recovery',
 };
-function issueKind(code: string): IssueKind { return categories[code] || 'collection'; }
+function issueKind(code: string): IssueKind {
+  return categories[code] || 'collection';
+}
 export function matchesIssue(g: GPU, filter: string) {
-  return [...faultCodes(g)].some(code => 'issue-' + issueKind(code) === filter);
+  return [...faultCodes(g)].some((code) => 'issue-' + issueKind(code) === filter);
 }
 export function issueTone(g: GPU) {
-  const critical = [...faultCodes(g)].some(code =>
-    code === 'uncorrectable_ecc' || ['missing', 'driver_lost', 'recovery'].includes(issueKind(code)));
+  const critical = [...faultCodes(g)].some(
+    (code) =>
+      code === 'uncorrectable_ecc' ||
+      ['missing', 'driver_lost', 'recovery'].includes(issueKind(code)),
+  );
   return critical ? 'red' : 'amber';
 }
 export function issueDetails(g: GPU) {
-  return [...faultCodes(g)].map(code => {
+  return [...faultCodes(g)].map((code) => {
     let evidence = label(code);
     if (code === 'high_temperature') evidence = `本次温度 ${g.temperature}°C，面板告警线 85°C`;
-    if (code === 'ecc_errors_observed') evidence = `驱动累计报告不可纠正 ECC 错误${g.ecc != null ? ' ' + g.ecc + ' 次' : ''}，本轮新增次数未知`;
+    if (code === 'ecc_errors_observed')
+      evidence = `驱动累计报告不可纠正 ECC 错误${g.ecc != null ? ' ' + g.ecc + ' 次' : ''}，本轮新增次数未知`;
     if (code === 'gpu_lost') evidence = '驱动返回 GPU_IS_LOST，当前设备句柄已无法访问';
     if (code === 'not_detected') evidence = '设备清单中已找不到这个 UUID，保留最后观测记录';
     if (code === 'timeout') evidence = '采集查询在截止时间内未返回，驱动是否卡死尚未确认';
@@ -74,13 +89,16 @@ export function issueDetails(g: GPU) {
   });
 }
 export const bad = (g: GPU) => faultCodes(g).size > 0;
-export const detectedGPUs = (n: Node) => (n.snapshot.gpus || []).filter((g) => g.status !== 'not_detected');
+export const detectedGPUs = (n: Node) =>
+  (n.snapshot.gpus || []).filter((g) => g.status !== 'not_detected');
 export function missingCount(n: Node) {
   const detected = detectedGPUs(n).length;
   return Math.max((n.snapshot.gpus || []).length, n.expected) - detected;
 }
 export const faultReason = (g: GPU) =>
-  [...faultCodes(g)].map((code) => code === 'high_temperature' ? `温度偏高 · ${g.temperature}°C` : label(code)).join('；');
+  [...faultCodes(g)]
+    .map((code) => (code === 'high_temperature' ? `温度偏高 · ${g.temperature}°C` : label(code)))
+    .join('；');
 const labels: Record<string, string> = {
   ok: '正常',
   unsupported: '不支持',

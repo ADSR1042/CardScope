@@ -170,12 +170,19 @@ try {
   await page.getByLabel('时间轴用户', { exact: true }).fill('nobody');
   await expect(page.getByText('此范围内未记录到所选用户占用。')).toBeVisible();
   await page.getByRole('button', { name: '资源使用', exact: true }).click();
+  await expect(page.locator('.resource-row')).toHaveCount(0);
+  const users = page.getByLabel('时间轴用户', { exact: true });
+  await users.fill('1');
   await expect(page.locator('.resource-row')).toHaveCount(16);
-  await expect(page.getByLabel('时间轴用户', { exact: true })).toHaveCount(0);
   await page.getByLabel('选择时间轴机器', { exact: true }).click();
   await page.getByRole('checkbox', { name: 'A6000', exact: true }).check();
   await page.getByLabel('选择时间轴机器', { exact: true }).click();
   await expect(page.locator('.resource-machine')).toHaveCount(1);
+  await expect(users).toHaveValue('1');
+  await expect(page.locator('.resource-row')).toHaveCount(8);
+  await users.fill('absent');
+  await expect(page.locator('.resource-row')).toHaveCount(0);
+  await users.fill('');
   await page.getByLabel('时间轴范围', { exact: true }).click();
   await page.getByRole('option', { name: '最近 30 天', exact: true }).click();
   await expect

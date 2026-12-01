@@ -1,27 +1,33 @@
 import { Select } from '../components/ui/select';
-import { BrandMark } from '../components/BrandMark';
+import { ShellNav } from './ShellNav';
 import { formatTime } from '../lib/time';
 import { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   ArrowUpRight,
-  ChartNoAxesCombined,
   ChevronRight,
   Clock3,
-  LayoutGrid,
-  LogOut,
   Microchip,
   Moon,
   Plus,
   Search,
   Server,
-  Settings2,
   ShieldCheck,
   Sun,
   X,
 } from 'lucide-react';
 import { api } from '../api/client';
-import { users, idle, bad, issueLabels, matchesIssue, detectedGPUs, missingCount, capacityKey, capacityLabel } from '../features/gpu/status';
+import {
+  users,
+  idle,
+  bad,
+  issueLabels,
+  matchesIssue,
+  detectedGPUs,
+  missingCount,
+  capacityKey,
+  capacityLabel,
+} from '../features/gpu/status';
 import { Login } from '../features/auth/Login';
 import { NodeCard } from '../features/nodes/NodeCard';
 import { IncidentLog } from '../features/gpu/IncidentLog';
@@ -58,14 +64,31 @@ export function App() {
     document.documentElement.classList.toggle('dark', dark);
     localStorage.setItem('gpu-theme', dark ? 'dark' : 'light');
   }, [dark]);
+  const clearFilters = () => {
+    setSearch('');
+    setStatus('all');
+    setSort('name');
+    setFree('0');
+    setModel('');
+    setCapacity('');
+    setTag('');
+    setNodeId('');
+  };
+  const hasFilters = !!(
+    search ||
+    model ||
+    capacity ||
+    tag ||
+    nodeId ||
+    status !== 'all' ||
+    free !== '0'
+  );
+  const openGPU = (node: string, gpu: string) => setSelected({ node, gpu });
   const all = nodes.flatMap((n) => detectedGPUs(n).map((g) => ({ g, n })));
   const online = nodes.filter((n) => n.online).length;
   const available = all.filter(({ g, n }) => idle(g, n)).length;
   const faults = all.filter(({ g, n }) => n.online && bad(g)).length;
-  const missing = nodes.reduce(
-    (sum, n) => sum + (n.online ? missingCount(n) : 0),
-    0,
-  );
+  const missing = nodes.reduce((sum, n) => sum + (n.online ? missingCount(n) : 0), 0);
   const models = [...new Set(all.map(({ g }) => g.name))].sort();
   const tags = [...new Set(nodes.flatMap((n) => n.tags || []))].sort((a, b) => a.localeCompare(b));
   const capacities = [...new Set(all.map(({ g }) => capacityKey(g)))].sort((a, b) =>
@@ -153,51 +176,7 @@ export function App() {
   if (!user) return <Login onLogin={signIn} />;
   return (
     <div className={`app-shell${page === 'dashboard' ? ' dashboard-shell' : ''}`}>
-      <aside className="sidebar">
-        <a className="brand" href="#" onClick={() => setPage('dashboard')}>
-          <BrandMark />
-          <span>
-            CardScope<small>GPU RESOURCE MONITOR</small>
-          </span>
-        </a>
-        <nav>
-          {[
-            ['dashboard', '集群概览', LayoutGrid],
-            ['overview', '资源查询', Search],
-            ['stats', '使用统计', ChartNoAxesCombined],
-            ['timeline', '时间轴', Clock3],
-            ['incidents', '异常日志', ShieldCheck],
-            ...(user.role === 'admin' ? [['settings', '节点管理', Settings2]] : []),
-          ].map(([id, title, Icon]) => {
-            const I = Icon as typeof LayoutGrid;
-            return (
-              <button
-                key={id as string}
-                aria-label={title as string}
-                title={title as string}
-                className={page === id ? 'active' : ''}
-                onClick={() => setPage(id as string)}
-              >
-                <I size={18} />
-                {title as string}
-                {id === 'overview' && <span className="nav-count">{nodes.length}</span>}
-              </button>
-            );
-          })}
-        </nav>
-        <div className="sidebar-bottom">
-          <div className="account">
-            <span className="avatar">{user.role === 'admin' ? 'A' : 'V'}</span>
-            <div>
-              {user.role === 'admin' ? '管理员' : '团队访客'}
-              <small>{user.username}</small>
-            </div>
-            <button title="退出登录" aria-label="退出登录" onClick={() => perform(signOut, false)}>
-              <LogOut size={16} />
-            </button>
-          </div>
-        </div>
-      </aside>
+      <ShellNav user={user} page={page} navigate={setPage} logout={() => perform(signOut, false)} />
       <main className="main">
         <header className="topbar">
           <div className="breadcrumb">
@@ -213,7 +192,9 @@ export function App() {
                       ? '使用统计'
                       : page === 'timeline'
                         ? '时间轴'
-                        : page === 'incidents' ? '异常日志' : '节点管理'}
+                        : page === 'incidents'
+                          ? '异常日志'
+                          : '节点管理'}
                 </strong>
               </>
             )}
@@ -241,7 +222,9 @@ export function App() {
                       ? '时间轴'
                       : page === 'stats'
                         ? '使用统计'
-                        : page === 'incidents' ? '异常日志' : '连接你的计算节点。'}
+                        : page === 'incidents'
+                          ? '异常日志'
+                          : '节点管理'}
               </h1>
               <p>
                 {page === 'dashboard'
@@ -252,7 +235,9 @@ export function App() {
                       ? '按机器和 GPU 回看用户占用、计算与显存使用趋势。'
                       : page === 'stats'
                         ? '查看用户的 GPU 占用卡时。'
-                        : page === 'incidents' ? '按节点和显卡记录异常。持续异常保留一条，解除后保留 30 天。' : '一次接入，持续上报。所有采集均以普通用户权限运行。'}
+                        : page === 'incidents'
+                          ? '按节点和显卡记录异常。持续异常保留一条，解除后保留 30 天。'
+                          : '一次接入，持续上报。所有采集均以普通用户权限运行。'}
               </p>
             </div>
             {user.role === 'admin' && page === 'settings' && (
@@ -278,6 +263,7 @@ export function App() {
           )}
           {page === 'dashboard' && (
             <Dashboard
+              onIncidents={() => setPage('incidents')}
               nodes={nodes}
               updated={updated}
               error={error}
@@ -328,7 +314,7 @@ export function App() {
                     value: faults + missing,
                     unit: '张',
                     icon: ShieldCheck,
-                    note: missing ? '含未检测到的显卡' : '采集失败或设备异常',
+                    note: `在场异常 ${faults} · 缺失 ${missing}`,
                     tone: 'amber',
                   },
                 ].map((v) => (
@@ -347,7 +333,10 @@ export function App() {
               </div>
               <div className="section-line">
                 <h2>
-                  计算节点 <span>{nodes.length}</span>
+                  计算节点{' '}
+                  <span>
+                    {filtered.length} / {nodes.length}
+                  </span>
                 </h2>
                 <span className="muted tiny">
                   <Clock3 size={13} />{' '}
@@ -415,7 +404,9 @@ export function App() {
                   <option value="fault">采集或健康异常</option>
                   <option value="offline">节点离线</option>
                   {Object.entries(issueLabels).map(([key, text]) => (
-                    <option key={key} value={'issue-' + key}>{text}</option>
+                    <option key={key} value={'issue-' + key}>
+                      {text}
+                    </option>
                   ))}
                 </Select>
                 <Select
@@ -426,7 +417,7 @@ export function App() {
                   <option value="0">不限剩余显存</option>
                   {[4, 8, 16, 24, 40, 80].map((v) => (
                     <option key={v} value={v}>
-                      剩余 ≥ {v} GB
+                      剩余 ≥ {v} GiB
                     </option>
                   ))}
                 </Select>
@@ -436,10 +427,22 @@ export function App() {
                   <option value="fault">异常优先</option>
                 </Select>
               </div>
+              {hasFilters && (
+                <div className="filter-result" role="status">
+                  <span>
+                    命中 {filtered.length} 个节点 ·{' '}
+                    {filtered.reduce((v, n) => v + (n.snapshot.gpus?.length || 0), 0)} 条 GPU 记录
+                  </span>
+                  <button className="dash-link" onClick={clearFilters}>
+                    清除全部筛选
+                  </button>
+                </div>
+              )}
               <div className="node-list">
                 {filtered.map((n) => (
                   <NodeCard
-                    key={n.id}
+                    key={n.id + (nodeId === n.id ? '-located' : '')}
+                    initiallyExpanded={nodeId === n.id}
                     node={n}
                     fullNode={nodes.find((v) => v.id === n.id)!}
                     onGPU={(g) => setSelected({ node: n.id, gpu: g.uuid })}
@@ -459,9 +462,9 @@ export function App() {
               </div>
             </>
           )}
-          {page === 'incidents' && <IncidentLog nodes={nodes} />}
+          {page === 'incidents' && <IncidentLog nodes={nodes} onGPU={openGPU} />}
           {page === 'stats' && <UserStats nodes={nodes} models={models} request={api} />}
-          {page === 'timeline' && <OccupancyTimeline nodes={nodes} />}
+          {page === 'timeline' && <OccupancyTimeline nodes={nodes} onGPU={openGPU} />}
           {page === 'settings' && user.role === 'admin' && (
             <Settings
               nodes={nodes}

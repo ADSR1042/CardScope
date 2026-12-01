@@ -146,7 +146,9 @@ export function UserStats({
         </div>
       )}
       <div className="section-line">
-        <span className="muted tiny">{range} · 导出按用户和节点汇总，1 张卡占用 1 小时 = 1 GPU·h</span>
+        <span className="muted tiny">
+          {range} · 导出按用户和节点汇总，1 张卡占用 1 小时 = 1 GPU·h
+        </span>
         <Select aria-label="统计排序" value={sort} onChange={(e) => setSort(e.target.value)}>
           <option value="hours">占用卡时：从高到低</option>
           <option value="name">按用户名</option>
@@ -158,6 +160,13 @@ export function UserStats({
         </div>
       )}
 
+      {result && (
+        <div className="card-total">
+          <strong>{rows.length} 条节点用户记录</strong>
+          <span>累计占用 {number(rows.reduce((sum, row) => sum + row.hours, 0))} GPU·h</span>
+          {result.incomplete && <span>部分时段归属数据不完整</span>}
+        </div>
+      )}
       <div className="table-wrap">
         <table className="user-stats-table">
           <thead>

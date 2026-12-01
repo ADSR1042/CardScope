@@ -30,6 +30,7 @@ import { users, capacityLabel, detectedGPUs, missingCount, bad, faultReason } fr
 import { gpuState, stateLabels, summarize, type GPUState } from './summary';
 
 type Props = {
+  onIncidents: () => void;
   nodes: Node[];
   updated: number;
   error: string;
@@ -66,13 +67,15 @@ function ClusterTrend({
   const [selection, setSelection] = useState<[number, number] | null>(null);
   const last = points.length - 1;
   const step = points.length > 1 ? points[1].at - points[0].at : 1;
-  const indexAt = (at: number) => Math.max(0, Math.min(last, Math.round((at - points[0].at) / step)));
+  const indexAt = (at: number) =>
+    Math.max(0, Math.min(last, Math.round((at - points[0].at) / step)));
   const start = selection && last > 0 ? Math.min(last - 1, indexAt(selection[0])) : 0;
   const end = selection && last > 0 ? Math.max(start + 1, indexAt(selection[1])) : last;
   const zoomed = start > 0 || end < last;
-  const ticks = points.slice(start, end + 1).filter((_, i) =>
-    i % Math.max(1, Math.ceil((end - start) / 4)) === 0 || i === end - start
-  ).map(p => p.at);
+  const ticks = points
+    .slice(start, end + 1)
+    .filter((_, i) => i % Math.max(1, Math.ceil((end - start) / 4)) === 0 || i === end - start)
+    .map((p) => p.at);
   const showTime = days === '1' || (end - start) * step < 86400000;
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
@@ -107,9 +110,20 @@ function ClusterTrend({
     <section className="dash-panel dash-trend" aria-label="集群利用率与占用率趋势">
       <div className="dash-section-heading">
         <h2>集群趋势</h2>
-        <Select aria-label="集群趋势时间范围" value={days} onChange={e => { setSelection(null); setDays(e.target.value); }}>
+        <Select
+          aria-label="集群趋势时间范围"
+          value={days}
+          onChange={(e) => {
+            setSelection(null);
+            setDays(e.target.value);
+          }}
+        >
           <option value="1">最近 24 小时</option>
-          {[7, 30, 90, 365].map(n => <option key={n} value={String(n)}>最近 {n} 天</option>)}
+          {[7, 30, 90, 365].map((n) => (
+            <option key={n} value={String(n)}>
+              最近 {n} 天
+            </option>
+          ))}
         </Select>
       </div>
       <div className="dash-trend-value">
@@ -143,9 +157,16 @@ function ClusterTrend({
                 dataKey="at"
                 ticks={ticks}
                 domain={['dataMin', 'dataMax']}
-                tickFormatter={showTime ? time : value => new Date(value).toLocaleDateString('zh-CN', {
-                  month: 'numeric', day: 'numeric', ...(days === '365' ? { year: '2-digit' } : {}),
-                })}
+                tickFormatter={
+                  showTime
+                    ? time
+                    : (value) =>
+                        new Date(value).toLocaleDateString('zh-CN', {
+                          month: 'numeric',
+                          day: 'numeric',
+                          ...(days === '365' ? { year: '2-digit' } : {}),
+                        })
+                }
                 minTickGap={40}
                 axisLine={false}
                 tickLine={false}
@@ -195,18 +216,35 @@ function ClusterTrend({
                 isAnimationActive={false}
                 dot={false}
               />
-              <Brush dataKey="at" height={24} travellerWidth={10}
+              <Brush
+                dataKey="at"
+                height={24}
+                travellerWidth={10}
                 ariaLabel="时间轴缩放手柄，可用左右方向键调整"
-                startIndex={start} endIndex={end}
-                stroke="var(--accent)" fill="var(--panel)"
+                startIndex={start}
+                endIndex={end}
+                stroke="var(--accent)"
+                fill="var(--panel)"
                 tickFormatter={formatDateTime}
                 onChange={({ startIndex, endIndex }) => {
                   if (startIndex == null || endIndex == null || endIndex <= startIndex) return;
-                  setSelection(startIndex === 0 && endIndex === last ? null :
-                    [points[startIndex].at, points[endIndex].at]);
-                }}>
-                <AreaChart><Area dataKey="util" stroke="var(--accent)" fill="var(--accent)"
-                  fillOpacity={0.16} isAnimationActive={false} dot={false} /></AreaChart>
+                  setSelection(
+                    startIndex === 0 && endIndex === last
+                      ? null
+                      : [points[startIndex].at, points[endIndex].at],
+                  );
+                }}
+              >
+                <AreaChart>
+                  <Area
+                    dataKey="util"
+                    stroke="var(--accent)"
+                    fill="var(--accent)"
+                    fillOpacity={0.16}
+                    isAnimationActive={false}
+                    dot={false}
+                  />
+                </AreaChart>
               </Brush>
             </AreaChart>
           </ResponsiveContainer>
@@ -218,10 +256,21 @@ function ClusterTrend({
           <small>采集后将逐步形成利用率与占用率曲线</small>
         </div>
       )}
-      {last > 0 && !error && points.some(p => p.util != null || p.occupancy != null) && (
+      {last > 0 && !error && points.some((p) => p.util != null || p.occupancy != null) && (
         <div className="dash-zoom-controls">
-          <small>{zoomed ? `${formatDateTime(points[start].at)} – ${formatDateTime(points[end].at)}` : '拖动时间条两端缩放，拖动选区平移'}</small>
-          <button type="button" className="dash-link" disabled={!zoomed} onClick={() => setSelection(null)}>恢复全图</button>
+          <small>
+            {zoomed
+              ? `${formatDateTime(points[start].at)} – ${formatDateTime(points[end].at)}`
+              : '拖动时间条两端缩放，拖动选区平移'}
+          </small>
+          <button
+            type="button"
+            className="dash-link"
+            disabled={!zoomed}
+            onClick={() => setSelection(null)}
+          >
+            恢复全图
+          </button>
         </div>
       )}
       <div className="dash-trend-legend" aria-label="曲线图例">
@@ -287,15 +336,46 @@ function GPUCell({ node, gpu, onClick }: { node: Node; gpu: GPU; onClick: () => 
   );
 }
 
-export function Dashboard({ nodes, updated, error, onQuery, onGPU }: Props) {
+export function Dashboard({ nodes, updated, error, onQuery, onGPU, onIncidents }: Props) {
   const data = useMemo(() => summarize(nodes), [nodes]);
   const [allModels, setAllModels] = useState(false);
   const [allIssues, setAllIssues] = useState(false);
   const stale = !!error || (!!updated && Date.now() - updated > 20000);
   const total = data.detected;
+  const activeFaults = nodes
+    .filter((n) => n.online)
+    .flatMap((n) =>
+      detectedGPUs(n)
+        .filter(bad)
+        .map((g) => ({ n, g })),
+    );
+  const absent = nodes.filter((n) => n.online && missingCount(n) > 0);
+  const missing = absent.reduce((sum, n) => sum + missingCount(n), 0);
+  const faultCount = activeFaults.length + missing;
   const segments = (Object.keys(stateLabels) as GPUState[]).filter((k) => data.counts[k]);
   return (
     <div className={`dashboard${stale ? ' is-stale' : ''}`}>
+      {faultCount > 0 && (
+        <section className="incident-ribbon" aria-label="当前异常">
+          <strong>
+            <TriangleAlert size={16} />
+            {faultCount} 张异常 GPU
+          </strong>
+          {activeFaults.slice(0, 2).map(({ n, g }) => (
+            <button key={n.id + g.uuid} onClick={() => onGPU(n, g)}>
+              {n.name} · GPU {g.index} {faultReason(g)}
+            </button>
+          ))}
+          {absent.slice(0, 2).map((n) => (
+            <button key={n.id} onClick={() => onQuery({ nodeId: n.id })}>
+              {n.name} · 缺失 {missingCount(n)} 张
+            </button>
+          ))}
+          <button className="ribbon-link" onClick={onIncidents}>
+            异常日志 →
+          </button>
+        </section>
+      )}
       <div className="dash-top-grid">
         <section className="dash-availability">
           <div className="dash-eyebrow">
@@ -327,11 +407,12 @@ export function Dashboard({ nodes, updated, error, onQuery, onGPU }: Props) {
             </div>
           </div>
           <p className="dash-hero-caption">
-            {total} 张已检测 GPU · {data.online} 个在线节点
+            {total} 张已检测 GPU · 预期 {nodes.reduce((s, n) => s + n.expected, 0)} 张 ·{' '}
+            {data.online} 个在线节点
             {data.missing > 0 && <span> · 缺失 {data.missing} 张</span>}
           </p>
           <button className="dash-primary" onClick={() => onQuery({ status: 'idle' })}>
-            <Search size={17} /> 查看详情 <ArrowRight size={17} />
+            <Search size={17} /> 查找 {data.counts.idle} 张空闲 GPU <ArrowRight size={17} />
           </button>
           <div className="dash-capacity">
             <div
@@ -370,7 +451,7 @@ export function Dashboard({ nodes, updated, error, onQuery, onGPU }: Props) {
           </div>
           <div className="dash-model-head">
             <span>GPU 型号</span>
-            <span>空闲 / 全部</span>
+            <span>空闲 / 已检测</span>
             <span>显存</span>
           </div>
           {(allModels ? data.models : data.models.slice(0, 3)).map((m) => (
@@ -443,6 +524,19 @@ export function Dashboard({ nodes, updated, error, onQuery, onGPU }: Props) {
                       .map((g) => (
                         <GPUCell key={g.uuid} node={n} gpu={g} onClick={() => onGPU(n, g)} />
                       ))}
+                    {(n.snapshot.gpus || [])
+                      .filter((g) => g.status === 'not_detected')
+                      .map((g) => (
+                        <button
+                          key={g.uuid}
+                          className="missing-slot"
+                          aria-label={n.name + ' 缺失设备 ' + g.uuid}
+                          title={'最后观测 GPU ' + g.index + ' · ' + g.uuid}
+                          onClick={() => onGPU(n, g)}
+                        >
+                          缺
+                        </button>
+                      ))}
                   </div>
                   {!!n.tags?.length && (
                     <div className="node-tags" aria-label="节点标签">
@@ -456,16 +550,14 @@ export function Dashboard({ nodes, updated, error, onQuery, onGPU }: Props) {
                   <p className="dash-node-meta">
                     {detectedGPUs(n).length} 张 GPU ·{' '}
                     {[
-                      ...new Set(
-                        detectedGPUs(n).map((g) => g.name.replace(/^NVIDIA\s+/i, '')),
-                      ),
+                      ...new Set(detectedGPUs(n).map((g) => g.name.replace(/^NVIDIA\s+/i, ''))),
                     ].join(' / ') || '等待采集'}
                   </p>
                   {missingCount(n) > 0 && (
                     <p className="dash-missing">
                       <TriangleAlert size={12} />
-                      {n.online ? '未检测到' : '最后记录缺失'}{' '}
-                      {missingCount(n)} 张 · 预期 {n.expected} 张
+                      {n.online ? '未检测到' : '最后记录缺失'} {missingCount(n)} 张 · 预期{' '}
+                      {n.expected} 张
                     </p>
                   )}
                 </article>

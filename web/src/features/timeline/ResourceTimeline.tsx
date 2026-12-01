@@ -1,3 +1,4 @@
+import { label as statusLabel } from '../gpu/status';
 import { memo, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -26,6 +27,7 @@ type Metric = {
 };
 type Resource = { step: number; memory_total: number | null; points: Metric[]; summary: Metric };
 type Card = {
+  incidents?: { reason: string; opened: number; ended: number | null; prior: boolean }[];
   node: string;
   node_name: string;
   uuid: string;
@@ -37,7 +39,9 @@ type Result = { from: number; to: number; resolution: number; gpus: Card[] };
 const pct = (n: number | null | undefined) => (n == null ? '—' : `${n.toFixed(0)}%`);
 const gib = (n: number) => (n / 1024 ** 3).toFixed(1);
 const color = (value: number, memory: boolean) =>
-  `color-mix(in srgb, ${memory ? '#7c3aed' : '#008f80'} ${15 + Math.max(0, Math.min(100, value)) * 0.85}%, var(--panel))`;
+  value === 0
+    ? 'var(--panel2)'
+    : `color-mix(in srgb, ${memory ? '#7c3aed' : '#008f80'} ${15 + Math.max(0, Math.min(100, value)) * 0.85}%, var(--panel))`;
 const username = (run: Run) => run.user || `UID ${run.user_id}`;
 const tick = (at: number) =>
   new Date(at).toLocaleString('zh-CN', {
@@ -114,13 +118,18 @@ function MetricDetail({ card, point, to }: { card: Card; point: Metric; to: numb
 
 export function ResourceTimeline({
   data,
+  cards,
+  onGPU,
   nodes,
   paint,
 }: {
   data: Result;
+  cards: Card[];
+  onGPU: (node: string, uuid: string) => void;
   nodes: Node[];
   paint: (name: string) => { backgroundColor: string; backgroundImage: string };
 }) {
+  const [overlay, setOverlay] = useState(true);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [hover, setHover] = useState<{ card: Card; point: Metric; x: number; y: number } | null>(
     null,
@@ -128,7 +137,7 @@ export function ResourceTimeline({
   useEffect(() => {
     setHover(null);
     setExpanded(null);
-  }, [data]);
+  }, [data, cards]);
   useEffect(() => {
     const close = () => setHover(null);
     const key = (e: KeyboardEvent) => {
@@ -137,12 +146,19 @@ export function ResourceTimeline({
     const outside = (e: PointerEvent) => {
       if (!(e.target instanceof Element) || !e.target.closest('.resource-hit')) close();
     };
-    window.addEventListener('scroll', close, true);
+    const onScroll = () => {
+      const focused = document.activeElement;
+      if (!focused?.matches('.resource-hit')) return close();
+      const box = focused.getBoundingClientRect();
+      if (box.bottom < 0 || box.top > window.innerHeight) return close();
+      setHover((previous) => previous && { ...previous, x: box.left, y: box.bottom });
+    };
+    window.addEventListener('scroll', onScroll, true);
     window.addEventListener('resize', close);
     window.addEventListener('keydown', key);
     window.addEventListener('pointerdown', outside);
     return () => {
-      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('scroll', onScroll, true);
       window.removeEventListener('resize', close);
       window.removeEventListener('keydown', key);
       window.removeEventListener('pointerdown', outside);
@@ -152,10 +168,10 @@ export function ResourceTimeline({
     nodes.find((n) => n.id === c.node)?.snapshot.gpus?.find((g) => g.uuid === c.uuid)?.index;
   const label = (c: Card) => `GPU ${index(c) ?? c.uuid.slice(-8)}`;
   const key = (c: Card) => JSON.stringify([c.node, c.uuid]);
-  const machines = [...new Set(data.gpus.map((g) => g.node))].map((node) => ({
+  const machines = [...new Set(cards.map((g) => g.node))].map((node) => ({
     node,
-    name: data.gpus.find((g) => g.node === node)!.node_name,
-    cards: data.gpus
+    name: cards.find((g) => g.node === node)!.node_name,
+    cards: cards
       .filter((g) => g.node === node)
       .sort((a, b) => (index(a) ?? 999) - (index(b) ?? 999) || a.uuid.localeCompare(b.uuid)),
   }));
@@ -206,6 +222,10 @@ export function ResourceTimeline({
           无数据
         </span>
       </div>
+      <label className="overlay-switch">
+        <input type="checkbox" checked={overlay} onChange={(e) => setOverlay(e.target.checked)} />{' '}
+        叠加所选用户占用时段
+      </label>
       <p className="muted tiny resource-note">
         每张卡上下对齐：计算 /
         显存。点击展开趋势；左右方向键查看时间段。百分比为整卡指标，显存按最新已知容量换算。
@@ -255,6 +275,60 @@ export function ResourceTimeline({
                     <small>{card.model.replace(/^NVIDIA\s+(GeForce\s+)?/, '')}</small>
                   </button>
                   <div className="resource-pair">
+                    {!!card.incidents?.length && (
+                      <div className="resource-strip-row">
+                        <span>异常</span>
+                        <div className="incident-overlay" aria-label="异常观测时段">
+                          {card.incidents.map((e, i) => {
+                            const start = Math.max(data.from, e.opened),
+                              stop = Math.min(data.to, e.ended ?? data.to);
+                            const reason =
+                              e.reason === 'high_temperature' ? '温度告警' : statusLabel(e.reason);
+                            return (
+                              <i
+                                key={i}
+                                title={
+                                  reason +
+                                  ' · 首次记录 ' +
+                                  formatDateTime(e.opened) +
+                                  (e.prior ? '（当时已存在）' : '') +
+                                  ' · ' +
+                                  (e.ended ? formatDateTime(e.ended) + ' 解除' : '尚未解除')
+                                }
+                                style={{
+                                  left: (100 * (start - data.from)) / (data.to - data.from) + '%',
+                                  width: (100 * (stop - start)) / (data.to - data.from) + '%',
+                                }}
+                              />
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                    {overlay && (
+                      <div className="resource-strip-row">
+                        <span>用户</span>
+                        <div className="user-overlay" aria-label="用户占用时段">
+                          {card.runs.map((run, i) => (
+                            <i
+                              key={i}
+                              title={
+                                username(run) +
+                                ' · ' +
+                                formatDateTime(run.from) +
+                                ' – ' +
+                                formatDateTime(run.to)
+                              }
+                              style={{
+                                ...paint(username(run)),
+                                left: (100 * (run.from - data.from)) / (data.to - data.from) + '%',
+                                width: (100 * (run.to - run.from)) / (data.to - data.from) + '%',
+                              }}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    )}
                     {[false, true].map((memory) => (
                       <div className="resource-strip-row" key={String(memory)}>
                         <span>{memory ? '显存' : '计算'}</span>
@@ -265,7 +339,9 @@ export function ResourceTimeline({
                             if (e.pointerType !== 'touch')
                               show(card, e.currentTarget, e.clientX, e.clientY);
                           }}
-                          onPointerLeave={() => setHover(null)}
+                          onPointerLeave={(e) => {
+                            if (document.activeElement !== e.currentTarget) setHover(null);
+                          }}
                           onFocus={(e) => show(card, e.currentTarget)}
                           onBlur={() => setHover(null)}
                           onClick={(e) => {
@@ -321,6 +397,13 @@ export function ResourceTimeline({
                   key={key(card)}
                   aria-label={`${machine.name} ${label(card)} 展开详情`}
                 >
+                  {nodes
+                    .find((n) => n.id === card.node)
+                    ?.snapshot.gpus?.some((g) => g.uuid === card.uuid) && (
+                    <button className="dash-link" onClick={() => onGPU(card.node, card.uuid)}>
+                      查看当前 GPU 诊断 ↗
+                    </button>
+                  )}
                   <div className="resource-detail-heading">
                     <h3>{label(card)} · 资源趋势</h3>
                     <div>

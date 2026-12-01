@@ -61,7 +61,7 @@ export function GPUDetail({ g, node }: { g: GPU; node: Node }) {
       <DialogDescription className="mono muted">{g.uuid}</DialogDescription>
       {issueDetails(g).map((issue) => (
         <p key={issue.code}>
-          <Badge tone={issueTone(g)}>{issue.category}</Badge>{' '}{issue.evidence}
+          <Badge tone={issueTone(g)}>{issue.category}</Badge> {issue.evidence}
         </p>
       ))}
       <div className="drawer-metrics">
@@ -78,7 +78,7 @@ export function GPUDetail({ g, node }: { g: GPU; node: Node }) {
         ))}
       </div>
       <div className="section-line">
-        <h3>GPU 利用率</h3>
+        <h3>利用率与显存使用率</h3>
         <Select value={hours} onChange={(e) => setHours(e.target.value)} aria-label="趋势范围">
           <option value="1">最近 1 小时</option>
           <option value="24">最近 24 小时</option>
@@ -89,7 +89,13 @@ export function GPUDetail({ g, node }: { g: GPU; node: Node }) {
       <div className="chart">
         {history.length ? (
           <ResponsiveContainer width="100%" height={210}>
-            <AreaChart data={history}>
+            <AreaChart
+              data={history.map((p) => ({
+                ...p,
+                memoryPercent:
+                  p.memory == null || !g.memory_total ? null : (p.memory / g.memory_total) * 100,
+              }))}
+            >
               <defs>
                 <linearGradient id="gpuFill" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="0%" stopColor="#16a085" stopOpacity={0.2} />
@@ -121,6 +127,15 @@ export function GPUDetail({ g, node }: { g: GPU; node: Node }) {
                 connectNulls={false}
                 isAnimationActive={false}
               />
+              <Area
+                dataKey="memoryPercent"
+                name="显存使用率 %"
+                stroke="#8b79dd"
+                fill="none"
+                strokeDasharray="4 3"
+                connectNulls={false}
+                isAnimationActive={false}
+              />
             </AreaChart>
           </ResponsiveContainer>
         ) : (
@@ -130,6 +145,7 @@ export function GPUDetail({ g, node }: { g: GPU; node: Node }) {
           </div>
         )}
       </div>
+      <p className="muted tiny">实线为利用率，虚线为显存使用率（按最新已知容量换算）。</p>
       <h3 className="detail-heading">
         计算进程 <Badge>{g.processes?.length || 0}</Badge>
       </h3>
@@ -153,7 +169,11 @@ export function GPUDetail({ g, node }: { g: GPU; node: Node }) {
             </div>
           </div>
         ))}
-        {!g.processes?.length && <p className="muted">未观测到计算进程</p>}
+        {!g.processes?.length && (
+          <p className="muted">
+            {g.process_status === 'ok' ? '未观测到计算进程' : '进程数据不可用'}
+          </p>
+        )}
       </div>
       <h3 className="detail-heading">采集能力</h3>
       <div className="capabilities">
