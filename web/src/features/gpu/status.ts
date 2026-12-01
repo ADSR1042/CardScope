@@ -62,18 +62,20 @@ const categories: Record<string, IssueKind> = {
   system_reboot: 'recovery',
   recovery_required: 'recovery',
 };
-function issueKind(code: string): IssueKind {
+export function issueKind(code: string): IssueKind {
   return categories[code] || 'collection';
+}
+export function reasonTone(code: string): 'red' | 'amber' {
+  return code === 'uncorrectable_ecc' ||
+    ['missing', 'driver_lost', 'recovery'].includes(issueKind(code))
+    ? 'red'
+    : 'amber';
 }
 export function matchesIssue(g: GPU, filter: string) {
   return [...faultCodes(g)].some((code) => 'issue-' + issueKind(code) === filter);
 }
 export function issueTone(g: GPU) {
-  const critical = [...faultCodes(g)].some(
-    (code) =>
-      code === 'uncorrectable_ecc' ||
-      ['missing', 'driver_lost', 'recovery'].includes(issueKind(code)),
-  );
+  const critical = [...faultCodes(g)].some((code) => reasonTone(code) === 'red');
   return critical ? 'red' : 'amber';
 }
 export function issueDetails(g: GPU) {
@@ -124,3 +126,14 @@ const labels: Record<string, string> = {
   partial: '用户归属不完整',
 };
 export const label = (s: string) => labels[s] || s || '未知';
+const fieldLabels: Record<string, string> = {
+  health: '设备健康检查',
+  util: '算力利用率采集',
+  memory: '显存指标采集',
+  temperature: '温度传感器',
+  power: '功耗传感器',
+  ecc: 'ECC 错误计数',
+  processes: '进程归属采集',
+  pci: 'PCIe 总线信息',
+};
+export const fieldLabel = (key: string) => fieldLabels[key] || key;

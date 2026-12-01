@@ -27,6 +27,7 @@ export function NodeSettings({
   const [tagInput, setTagInput] = useState('');
   const [tagError, setTagError] = useState('');
   const [saveError, setSaveError] = useState('');
+  const [saved, setSaved] = useState(false);
   const nameError = saveError.includes('节点名称');
   const collectTags = () => {
     const value = tagInput.trim();
@@ -62,14 +63,17 @@ export function NodeSettings({
           const nextTags = collectTags();
           if (!nextTags) return;
           setSaveError('');
+          setSaved(false);
           perform(
-            () =>
-              api('/nodes/' + n.id, 'PATCH', {
+            async () => {
+              await api('/nodes/' + n.id, 'PATCH', {
                 name: d.get('name'),
                 expected: Number(d.get('expected')),
                 networks: nets,
                 tags: nextTags,
-              }),
+              });
+              setSaved(true);
+            },
             true,
             setSaveError,
           );
@@ -182,6 +186,11 @@ export function NodeSettings({
           <Button disabled={pending} type="submit" variant="outline" size="sm">
             保存配置
           </Button>
+          {saved && (
+            <span className="save-ok" role="status">
+              已保存
+            </span>
+          )}
           <Button
             disabled={pending}
             type="button"

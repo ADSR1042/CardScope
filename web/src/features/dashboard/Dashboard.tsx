@@ -21,11 +21,18 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Select } from '../../components/ui/select';
 import { api } from '../../api/client';
-import { bytes, fmt } from '../../lib/format';
+import { bytes, fmt, when } from '../../lib/format';
 import type { GPU, Node } from '../../types';
-import { users, capacityLabel, detectedGPUs, missingCount, bad, faultReason } from '../gpu/status';
+import {
+  users,
+  capacityLabel,
+  detectedGPUs,
+  missingCount,
+  bad,
+  faultReason,
+  issueTone,
+} from '../gpu/status';
 import { gpuState, stateLabels, summarize, type GPUState } from './summary';
 
 type Props = {
@@ -170,21 +177,27 @@ function ClusterTrend({
     <section className="dash-panel dash-trend" aria-label="集群利用率与占用率趋势">
       <div className="dash-section-heading">
         <h2>集群趋势</h2>
-        <Select
-          aria-label="集群趋势时间范围"
-          value={days}
-          onChange={(e) => {
-            setSelection(null);
-            setDays(e.target.value);
-          }}
-        >
-          <option value="1">最近 24 小时</option>
-          {[7, 30, 90, 365].map((n) => (
-            <option key={n} value={String(n)}>
-              最近 {n} 天
-            </option>
+        <div className="trend-range-pills" role="group" aria-label="集群趋势时间范围">
+          {[
+            ['1', '24h'],
+            ['7', '7d'],
+            ['30', '30d'],
+            ['90', '90d'],
+            ['365', '365d'],
+          ].map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={days === value}
+              onClick={() => {
+                setSelection(null);
+                setDays(value);
+              }}
+            >
+              {label}
+            </button>
           ))}
-        </Select>
+        </div>
       </div>
       <div className="dash-trend-value">
         <span className="trend-key">平均利用率</span>
@@ -440,7 +453,7 @@ function GPUCell({ node, gpu, onClick }: { node: Node; gpu: GPU; onClick: () => 
         aria-label={`${node.name} GPU ${gpu.index} · ${gpu.name} · ${stateLabels[state]}`}
         aria-describedby={`tip-${node.id}-${gpu.uuid}`}
       >
-        {state === 'attention' ? (
+        {state === 'critical' || state === 'warning' ? (
           <TriangleAlert size={12} />
         ) : state === 'unknown' ? (
           <CircleHelp size={12} />
@@ -479,7 +492,7 @@ export function Dashboard({ nodes, updated, error, onQuery, onGPU, onIncidents }
   const [allModels, setAllModels] = useState(false);
   const [allIssues, setAllIssues] = useState(false);
   const stale = !!error || (!!updated && Date.now() - updated > 20000);
-  const total = data.detected;
+  const totalSlots = data.totalSlots;
   const activeFaults = nodes
     .filter((n) => n.online)
     .flatMap((n) =>
@@ -490,7 +503,13 @@ export function Dashboard({ nodes, updated, error, onQuery, onGPU, onIncidents }
   const absent = nodes.filter((n) => n.online && missingCount(n) > 0);
   const missing = absent.reduce((sum, n) => sum + missingCount(n), 0);
   const faultCount = activeFaults.length + missing;
-  const segments = (Object.keys(stateLabels) as GPUState[]).filter((k) => data.counts[k]);
+  const barSegments: { key: string; label: string; count: number; cls: string }[] = [
+    ...(Object.keys(stateLabels) as GPUState[])
+      .filter((k) => data.counts[k] > 0)
+      .map((k) => ({ key: k, label: stateLabels[k], count: data.counts[k], cls: k })),
+    ...(missing > 0 ? [{ key: 'missing', label: '缺失', count: missing, cls: 'missing' }] : []),
+  ];
+  const expectedConfigured = nodes.some((n) => n.expected > 0);
   return (
     <div className={`dashboard${stale ? ' is-stale' : ''}`}>
       {faultCount > 0 && (
@@ -499,32 +518,51 @@ export function Dashboard({ nodes, updated, error, onQuery, onGPU, onIncidents }
             <TriangleAlert size={16} />
             {faultCount} 张异常 GPU
           </strong>
-          {activeFaults.slice(0, 2).map(({ n, g }) => (
-            <button key={n.id + g.uuid} onClick={() => onGPU(n, g)}>
+          {activeFaults.slice(0, 3).map(({ n, g }) => (
+            <button
+              key={n.id + g.uuid}
+              className={`ribbon-chip ${issueTone(g)}`}
+              onClick={() => onGPU(n, g)}
+            >
+              <i aria-hidden="true" />
               {n.name} · GPU {g.index} {faultReason(g)}
             </button>
           ))}
           {absent.slice(0, 2).map((n) => (
-            <button key={n.id} onClick={() => onQuery({ nodeId: n.id })}>
-              {n.name} · 缺失 {missingCount(n)} 张
+            <button
+              key={n.id}
+              className="ribbon-chip amber"
+              onClick={() => onQuery({ nodeId: n.id, status: 'issue-missing' })}
+            >
+              <i aria-hidden="true" />
+              {n.name} · 未检测到 {missingCount(n)} 张
             </button>
           ))}
           <button className="ribbon-link" onClick={onIncidents}>
-            异常日志 →
+            进入异常日志 →
           </button>
         </section>
       )}
       <div className="dash-top-grid">
         <section className="dash-availability">
           <div className="dash-eyebrow">
-            <Microchip size={20} /> GPU 当前空闲
+            <Microchip size={20} /> 当前空闲 GPU
+            <span className="dash-denom-note">
+              {expectedConfigured
+                ? `按 ${totalSlots} 张预期核算`
+                : `按 ${data.detected} 张已检测核算`}
+            </span>
           </div>
           <div className="dash-hero-line">
             <div className="dash-big-number">
               {updated ? data.counts.idle : '—'}
-              <span>张</span>
+              <span>张可用</span>
             </div>
-            <div className="dash-health">
+            <button
+              type="button"
+              className={`dash-health${data.issues.length ? ' has-issues' : ''}`}
+              onClick={() => (faultCount > 0 ? onQuery({ status: 'fault' }) : onIncidents())}
+            >
               <Activity size={19} />
               <div>
                 <strong>
@@ -535,51 +573,61 @@ export function Dashboard({ nodes, updated, error, onQuery, onGPU, onIncidents }
                       : !nodes.length
                         ? '等待节点接入'
                         : data.issues.length
-                          ? `${data.issues.length} 项需要关注`
+                          ? `${data.issues.length} 项需关注`
                           : '集群运行正常'}
                 </strong>
                 <span>
                   {data.online}/{nodes.length} 节点在线
                 </span>
               </div>
-            </div>
+            </button>
           </div>
           <p className="dash-hero-caption">
-            {total} 张已检测 GPU · 预期 {nodes.reduce((s, n) => s + n.expected, 0)} 张 ·{' '}
-            {data.online} 个在线节点
-            {data.missing > 0 && <span> · 缺失 {data.missing} 张</span>}
+            已检测 {data.detected} 张 · 预期 {data.expected} 张 · {data.online}/{nodes.length}{' '}
+            节点在线
+            {missing > 0 && <strong> · 缺失 {missing} 张</strong>}
           </p>
-          <button className="dash-primary" onClick={() => onQuery({ status: 'idle' })}>
-            <Search size={17} /> 查找 {data.counts.idle} 张空闲 GPU <ArrowRight size={17} />
-          </button>
+          <div className="dash-cta-row">
+            <button className="dash-primary" onClick={() => onQuery({ status: 'idle' })}>
+              <Search size={17} /> 查找 {data.counts.idle} 张空闲 GPU <ArrowRight size={17} />
+            </button>
+            {faultCount > 0 && (
+              <button className="dash-secondary" onClick={() => onQuery({ status: 'fault' })}>
+                <TriangleAlert size={15} /> 查异常 ({faultCount})
+              </button>
+            )}
+          </div>
           <div className="dash-capacity">
             <div
               className="dash-capacity-track"
               aria-label={
-                segments.map((k) => `${stateLabels[k]} ${data.counts[k]} 张`).join('，') ||
-                '暂无 GPU'
+                barSegments.map((s) => `${s.label} ${s.count} 张`).join('，') || '暂无 GPU'
               }
             >
-              {segments.map((k) => (
+              {barSegments.map((s) => (
                 <span
-                  key={k}
-                  className={k}
-                  style={{ width: `${(data.counts[k] / total) * 100}%` }}
+                  key={s.key}
+                  className={s.cls}
+                  style={{ width: `${totalSlots ? (s.count / totalSlots) * 100 : 0}%` }}
                 />
               ))}
             </div>
             <div className="dash-capacity-labels">
-              {(segments.length ? segments : (['idle', 'busy', 'attention'] as GPUState[])).map(
-                (k) => (
-                  <div key={k}>
-                    <span>
-                      <i className={k} />
-                      {stateLabels[k]} <strong>{data.counts[k]}</strong>
-                    </span>
-                    <small>{total ? ((data.counts[k] / total) * 100).toFixed(1) : '0'}%</small>
-                  </div>
-                ),
-              )}
+              {(barSegments.length
+                ? barSegments
+                : [
+                    { key: 'idle', label: '空闲', count: 0, cls: 'idle' },
+                    { key: 'busy', label: '使用中', count: 0, cls: 'busy' },
+                  ]
+              ).map((s) => (
+                <div key={s.key}>
+                  <span>
+                    <i className={s.cls} />
+                    {s.label} <strong>{s.count}</strong>
+                  </span>
+                  <small>{totalSlots ? ((s.count / totalSlots) * 100).toFixed(1) : '0'}%</small>
+                </div>
+              ))}
             </div>
           </div>
         </section>
@@ -641,65 +689,98 @@ export function Dashboard({ nodes, updated, error, onQuery, onGPU, onIncidents }
                 {stateLabels[k]}
               </span>
             ))}
+            <span>
+              <i className="missing" />
+              未检测到
+            </span>
           </div>
           <div className="dash-node-grid">
             {[...nodes]
               .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN', { numeric: true }))
-              .map((n) => (
-                <article className="dash-node" key={n.id}>
-                  <div className="dash-node-title">
-                    <Server size={15} />
-                    <button onClick={() => onQuery({ nodeId: n.id })} title={n.name}>
-                      {n.name}
-                    </button>
-                    <span className={n.online ? 'online' : 'offline'}>
-                      {n.online ? '在线' : '离线'}
-                    </span>
-                  </div>
-                  <div className="dash-gpus">
-                    {detectedGPUs(n)
-                      .sort((a, b) => a.index - b.index)
-                      .map((g) => (
+              .map((n) => {
+                const detectedList = detectedGPUs(n).sort((a, b) => a.index - b.index);
+                const notDetectedList = (n.snapshot.gpus || []).filter(
+                  (g) => g.status === 'not_detected',
+                );
+                const absentTotal = missingCount(n);
+                const anonymousMissing = Math.max(0, absentTotal - notDetectedList.length);
+                const hasCritical = detectedList.some((g) => gpuState(g, n) === 'critical');
+                const hasWarn =
+                  absentTotal > 0 || detectedList.some((g) => gpuState(g, n) === 'warning');
+                return (
+                  <article
+                    className={`dash-node${hasCritical ? ' is-critical' : hasWarn ? ' is-warning' : ''}${!n.online ? ' is-offline' : ''}`}
+                    key={n.id}
+                  >
+                    <div className="dash-node-title">
+                      <Server size={15} />
+                      <button onClick={() => onQuery({ nodeId: n.id })} title={n.name}>
+                        {n.name}
+                      </button>
+                      <span className={n.online ? 'online' : 'offline'}>
+                        {n.online ? '在线' : '离线'}
+                      </span>
+                    </div>
+                    <div className="dash-gpus">
+                      {detectedList.map((g) => (
                         <GPUCell key={g.uuid} node={n} gpu={g} onClick={() => onGPU(n, g)} />
                       ))}
-                    {(n.snapshot.gpus || [])
-                      .filter((g) => g.status === 'not_detected')
-                      .map((g) => (
+                      {notDetectedList.map((g) => (
                         <button
                           key={g.uuid}
                           className="missing-slot"
-                          aria-label={n.name + ' 缺失设备 ' + g.uuid}
-                          title={'最后观测 GPU ' + g.index + ' · ' + g.uuid}
+                          aria-label={`${n.name} 未检测到设备 ${g.uuid}`}
+                          title={`未检测到 · 最后观测 GPU ${g.index} (${g.uuid})`}
                           onClick={() => onGPU(n, g)}
                         >
-                          缺
+                          ?
                         </button>
                       ))}
-                  </div>
-                  {!!n.tags?.length && (
-                    <div className="node-tags" aria-label="节点标签">
-                      {n.tags.map((tag) => (
-                        <span className="node-tag" key={tag}>
-                          {tag}
-                        </span>
+                      {Array.from({ length: anonymousMissing }, (_, idx) => (
+                        <button
+                          key={`anon-missing-${idx}`}
+                          className="missing-slot"
+                          aria-label={`${n.name} 未检测到预期槽位 ${idx + 1}`}
+                          title={`未检测到（预期 ${n.expected} 张，当前检测到 ${detectedList.length} 张）`}
+                          onClick={() => onQuery({ nodeId: n.id })}
+                        >
+                          ?
+                        </button>
                       ))}
                     </div>
-                  )}
-                  <p className="dash-node-meta">
-                    {detectedGPUs(n).length} 张 GPU ·{' '}
-                    {[
-                      ...new Set(detectedGPUs(n).map((g) => g.name.replace(/^NVIDIA\s+/i, ''))),
-                    ].join(' / ') || '等待采集'}
-                  </p>
-                  {missingCount(n) > 0 && (
-                    <p className="dash-missing">
-                      <TriangleAlert size={12} />
-                      {n.online ? '未检测到' : '最后记录缺失'} {missingCount(n)} 张 · 预期{' '}
-                      {n.expected} 张
+                    {!!n.tags?.length && (
+                      <div className="node-tags" aria-label="节点标签">
+                        {n.tags.map((tag) => (
+                          <span className="node-tag" key={tag}>
+                            {tag}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    <p className="dash-node-meta">
+                      {n.expected > 0 && n.expected !== detectedList.length
+                        ? `${detectedList.length}/${n.expected} 张`
+                        : `${detectedList.length} 张`}{' '}
+                      ·{' '}
+                      {[
+                        ...new Set(detectedList.map((g) => g.name.replace(/^NVIDIA\s+/i, ''))),
+                      ].join(' / ') || '等待采集'}
                     </p>
-                  )}
-                </article>
-              ))}
+                    {!n.online && (
+                      <p className="dash-node-stale">
+                        最后观测 {when(n.sample_at)}
+                      </p>
+                    )}
+                    {absentTotal > 0 && (
+                      <p className="dash-missing">
+                        <TriangleAlert size={12} />
+                        {n.online ? '未检测到' : '最后记录缺失'} {absentTotal} 张 · 预期{' '}
+                        {n.expected} 张
+                      </p>
+                    )}
+                  </article>
+                );
+              })}
           </div>
           {!nodes.length && (
             <div className="dash-map-empty">
@@ -731,15 +812,15 @@ export function Dashboard({ nodes, updated, error, onQuery, onGPU, onIncidents }
                 </button>
               )}
             </div>
-            {(allIssues ? data.issues : data.issues.slice(0, 2)).map((issue) => (
+            {(allIssues ? data.issues : data.issues.slice(0, 3)).map((issue) => (
               <button
-                className="dash-issue"
+                className={`dash-issue tone-${issue.tone}`}
                 key={issue.key}
                 onClick={() =>
                   issue.gpu ? onGPU(issue.node, issue.gpu) : onQuery({ nodeId: issue.node.id })
                 }
               >
-                <TriangleAlert size={19} />
+                <TriangleAlert size={18} />
                 <span>
                   <strong>{issue.title}</strong>
                   <small>{issue.detail}</small>

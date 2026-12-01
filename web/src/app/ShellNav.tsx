@@ -28,29 +28,52 @@ export function ShellNav({
   user,
   navigate,
   logout,
+  nodeCount = 0,
+  incidentCount = 0,
 }: {
   page: string;
   user: User;
   navigate: (p: string) => void;
   logout: () => void;
+  nodeCount?: number;
+  incidentCount?: number;
 }) {
   const [more, setMore] = useState(false);
   const secondary = extra.filter((item) => item.id !== 'settings' || user.role === 'admin');
-  const item = (link: (typeof primary)[number], compact = false) => (
-    <button
-      key={link.id}
-      aria-label={link.title}
-      aria-current={page === link.id ? 'page' : undefined}
-      className={page === link.id ? 'active' : ''}
-      onClick={() => {
-        setMore(false);
-        navigate(link.id);
-      }}
-    >
-      <link.icon size={18} />
-      <span>{compact ? link.short : link.title}</span>
-    </button>
-  );
+  const badgeFor = (id: string) => {
+    if (id === 'overview' && nodeCount > 0) return { text: String(nodeCount), tone: 'neutral' };
+    if (id === 'incidents' && incidentCount > 0)
+      return { text: String(incidentCount), tone: 'danger' };
+    return null;
+  };
+  const item = (link: (typeof primary)[number], compact = false) => {
+    const badge = badgeFor(link.id);
+    return (
+      <button
+        key={link.id}
+        aria-label={link.title}
+        aria-current={page === link.id ? 'page' : undefined}
+        className={page === link.id ? 'active' : ''}
+        onClick={() => {
+          setMore(false);
+          navigate(link.id);
+        }}
+      >
+        <span className="nav-icon-wrap">
+          <link.icon size={18} />
+          {compact && badge && badge.tone === 'danger' && (
+            <i className="mobile-nav-badge" aria-label={`${badge.text} 项异常`}>
+              {badge.text}
+            </i>
+          )}
+        </span>
+        <span>{compact ? link.short : link.title}</span>
+        {!compact && badge && (
+          <span className={`nav-count ${badge.tone}`}>{badge.text}</span>
+        )}
+      </button>
+    );
+  };
   return (
     <>
       <aside className="sidebar">

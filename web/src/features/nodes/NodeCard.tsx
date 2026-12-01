@@ -1,5 +1,13 @@
-import { users, idle, bad, detectedGPUs, faultReason, issueTone } from '../gpu/status';
-import { useState } from 'react';
+import {
+  users,
+  idle,
+  bad,
+  detectedGPUs,
+  missingCount,
+  faultReason,
+  issueTone,
+} from '../gpu/status';
+import { useEffect, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -20,23 +28,32 @@ export function NodeCard({
   node: n,
   fullNode,
   initiallyExpanded = false,
+  forceExpanded = null,
   onGPU,
 }: {
   node: Node;
   fullNode: Node;
   initiallyExpanded?: boolean;
+  forceExpanded?: boolean | null;
   onGPU: (g: GPU) => void;
 }) {
   const [expanded, setExpanded] = useState(false),
     [collapsed, setCollapsed] = useState(!initiallyExpanded);
+  useEffect(() => {
+    if (forceExpanded !== null) setCollapsed(!forceExpanded);
+  }, [forceExpanded]);
   const cards = detectedGPUs(fullNode);
   const detectedCount = cards.length;
+  const missingCards = fullNode.online ? missingCount(fullNode) : 0;
   const faults = cards.filter(bad).length;
   const idleCards = cards.filter((g) => idle(g, fullNode)).length;
   const busyCards = cards.filter(
     (g) => fullNode.online && !bad(g) && g.process_status === 'ok' && !idle(g, fullNode),
   ).length;
-  const unknownCards = cards.length - idleCards - busyCards - faults;
+  const unknownCards = Math.max(0, cards.length - idleCards - busyCards - faults);
+  const shownCount = (n.snapshot.gpus || []).length;
+  const totalRecords = (fullNode.snapshot.gpus || []).length;
+  const isSubset = shownCount !== totalRecords;
   const powered = cards.filter((g) => fullNode.online && g.status === 'ok' && g.power != null);
   const totalPower = powered.reduce((sum, g) => sum + g.power!, 0);
   const s = n.snapshot.system;
@@ -81,10 +98,25 @@ export function NodeCard({
               {s.wsl && <Badge>WSL</Badge>}
             </h3>
             <p>
-              {n.snapshot.hostname || '等待客户端连接'} <span>·</span> {detectedCount} 张 GPU{' '}
-              {fullNode.expected > detectedCount && (
-                <span className="error-text"> / 预期 {fullNode.expected} 张</span>
+              {n.snapshot.hostname && n.snapshot.hostname !== n.name && (
+                <>
+                  {n.snapshot.hostname} <span>·</span>{' '}
+                </>
               )}
+              已检测 {detectedCount} 张 GPU
+              {fullNode.expected > 0 && (
+                <span className={fullNode.expected > detectedCount ? 'error-text' : undefined}>
+                  {' '}
+                  / 预期 {fullNode.expected} 张
+                </span>
+              )}
+              {!n.online && (
+                <>
+                  {' '}
+                  <span>·</span> 最后观测 {when(n.sample_at)}
+                </>
+              )}
+              {isSubset && <Badge tone="neutral">筛选命中 {shownCount} 条</Badge>}
             </p>
             {!!n.tags?.length && (
               <div className="node-tags" aria-label="节点标签">
@@ -106,7 +138,12 @@ export function NodeCard({
           </span>
           {faults > 0 && (
             <span>
-              异常 <strong>{faults}</strong>
+              异常 <strong className="fault-count">{faults}</strong>
+            </span>
+          )}
+          {missingCards > 0 && (
+            <span>
+              缺失 <strong className="missing-count">{missingCards}</strong>
             </span>
           )}
           {unknownCards > 0 && (
@@ -226,7 +263,11 @@ export function NodeCard({
           })}
           {!n.snapshot.gpus?.length && (
             <div className="no-gpu">
-              {n.sample_at ? '暂无可读取的 GPU，检查节点采集能力。' : '节点尚未上报数据。'}
+              {missingCards > 0
+                ? `预期 ${fullNode.expected} 张 GPU，当前检测到 ${detectedCount} 张，未检测到 ${missingCards} 张。`
+                : n.sample_at
+                  ? '暂无可读取的 GPU，检查节点采集能力。'
+                  : '节点尚未上报数据。'}
             </div>
           )}
         </div>
@@ -241,10 +282,17 @@ export function NodeCard({
           </span>
           <span>
             <Network size={14} />
-            {n.networks?.length ? '选定网卡' : chosen[0]?.name || '网络'} <ArrowDown size={12} />
-            <strong>{bytes(rate('rx_rate'))}/s</strong>
-            <ArrowUp size={12} />
-            <strong>{bytes(rate('tx_rate'))}/s</strong>
+            {n.networks?.length ? '选定网卡' : chosen[0]?.name || '网络'}{' '}
+            {rate('rx_rate') == null && rate('tx_rate') == null ? (
+              <strong>—</strong>
+            ) : (
+              <>
+                <ArrowDown size={12} />
+                <strong>{bytes(rate('rx_rate'))}/s</strong>
+                <ArrowUp size={12} />
+                <strong>{bytes(rate('tx_rate'))}/s</strong>
+              </>
+            )}
           </span>
           <span className="last-report">{n.online ? '5 秒采样' : when(n.sample_at)}</span>
           <button

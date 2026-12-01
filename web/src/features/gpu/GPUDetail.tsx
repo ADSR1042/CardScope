@@ -1,8 +1,9 @@
 import { Select } from '../../components/ui/select';
 import { formatTime } from '../../lib/time';
-import { label, issueDetails, issueTone } from './status';
+import { label, fieldLabel, issueDetails, reasonTone } from './status';
 import { useEffect, useState } from 'react';
-import { Activity } from 'lucide-react';
+import { Activity, Clock3, ShieldCheck } from 'lucide-react';
+import { Button } from '../../components/ui/button';
 import {
   Area,
   AreaChart,
@@ -18,7 +19,17 @@ import { Badge } from '../../components/Badge';
 import { DialogDescription, DialogTitle } from '../../components/ui/dialog';
 import type { GPU, Node } from '../../types';
 
-export function GPUDetail({ g, node }: { g: GPU; node: Node }) {
+export function GPUDetail({
+  g,
+  node,
+  onTimeline,
+  onIncidents,
+}: {
+  g: GPU;
+  node: Node;
+  onTimeline?: (nodeId: string, gpuUuid: string) => void;
+  onIncidents?: (nodeId: string) => void;
+}) {
   const [history, setHistory] = useState<
       { at: number; util: number | null; memory: number | null }[]
     >([]),
@@ -52,18 +63,63 @@ export function GPUDetail({ g, node }: { g: GPU; node: Node }) {
       active = false;
     };
   }, [node.id, g.uuid, hours, node.sample_at]);
+  const issues = issueDetails(g);
+  const presenceLabel =
+    g.status === 'not_detected'
+      ? '未检测到（最后观测记录）'
+      : !node.online
+        ? '节点离线（数据过期）'
+        : '设备在场';
+  const presenceTone = g.status === 'not_detected' ? 'red' : !node.online ? 'amber' : 'green';
   return (
     <>
-      <div className="eyebrow">
-        {node.name} / GPU {g.index}
+      <div className="detail-top-meta">
+        <span className="eyebrow">
+          {node.name} / {g.status === 'not_detected' ? `缺失 (原 GPU ${g.index})` : `GPU ${g.index}`}
+        </span>
+        <Badge tone={presenceTone}>{presenceLabel}</Badge>
       </div>
       <DialogTitle className="dialog-title">{g.name}</DialogTitle>
-      <DialogDescription className="mono muted">{g.uuid}</DialogDescription>
-      {issueDetails(g).map((issue) => (
-        <p key={issue.code}>
-          <Badge tone={issueTone(g)}>{issue.category}</Badge> {issue.evidence}
-        </p>
-      ))}
+      <DialogDescription className="mono muted">
+        UUID: {g.uuid} · 最后观测 {when(g.seen_at)}
+      </DialogDescription>
+      {(onTimeline || onIncidents) && (
+        <div className="detail-nav-actions">
+          {onTimeline && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => onTimeline(node.id, g.uuid)}
+            >
+              <Clock3 size={14} /> 在时间轴查看
+            </Button>
+          )}
+          {onIncidents && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => onIncidents(node.id)}
+            >
+              <ShieldCheck size={14} /> 查看节点异常日志
+            </Button>
+          )}
+        </div>
+      )}
+      {issues.length > 0 && (
+        <div className="detail-callouts">
+          {issues.map((issue) => {
+            const tone = reasonTone(issue.code);
+            return (
+              <div className={`detail-callout ${tone}`} key={issue.code}>
+                <Badge tone={tone}>{issue.category}</Badge>
+                <span>{issue.evidence}</span>
+              </div>
+            );
+          })}
+        </div>
+      )}
       <div className="drawer-metrics">
         {[
           ['利用率', `${fmt(g.util)} %`],
@@ -105,11 +161,27 @@ export function GPUDetail({ g, node }: { g: GPU; node: Node }) {
               <CartesianGrid strokeDasharray="3 5" vertical={false} stroke="var(--border)" />
               <XAxis
                 dataKey="at"
-                tickFormatter={(v) => formatTime(v)}
-                tick={{ fontSize: 13 }}
-                minTickGap={45}
+                tickFormatter={(v) =>
+                  hours === '168'
+                    ? new Date(v).toLocaleString('zh-CN', {
+                        month: '2-digit',
+                        day: '2-digit',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        hourCycle: 'h23',
+                      })
+                    : formatTime(v)
+                }
+                tick={{ fontSize: 11, fill: 'var(--muted)' }}
+                minTickGap={48}
               />
-              <YAxis domain={[0, 100]} tick={{ fontSize: 13 }} width={36} />
+              <YAxis
+                domain={[0, 100]}
+                ticks={[0, 50, 100]}
+                tickFormatter={(v) => `${v}%`}
+                tick={{ fontSize: 11, fill: 'var(--muted)' }}
+                width={40}
+              />
               <Tooltip
                 labelFormatter={(v) => when(Number(v))}
                 contentStyle={{
@@ -179,10 +251,15 @@ export function GPUDetail({ g, node }: { g: GPU; node: Node }) {
       <div className="capabilities">
         {Object.entries(g.fields || {}).map(([k, v]) => (
           <div key={k}>
-            <span>{k}</span>
-            <Badge tone={v === 'ok' ? 'green' : 'neutral'}>{label(v)}</Badge>
+            <span>{fieldLabel(k)}</span>
+            <Badge tone={v === 'ok' ? 'green' : v === 'unsupported' ? 'neutral' : reasonTone(v)}>
+              {label(v)}
+            </Badge>
           </div>
         ))}
+        {!Object.keys(g.fields || {}).length && (
+          <p className="muted tiny">暂无单项能力状态记录</p>
+        )}
       </div>
       <h3 className="detail-heading">最近事件</h3>
       {events.slice(0, 12).map((e, i) => (
@@ -194,6 +271,9 @@ export function GPUDetail({ g, node }: { g: GPU; node: Node }) {
           </div>
         </div>
       ))}
+      {!events.length && (
+        <p className="muted tiny detail-empty">所选时间范围内无采集状态变更事件。</p>
+      )}
       <p className="muted tiny">
         最后观测 {when(g.seen_at)} · 数据源 {g.source || '—'}
       </p>

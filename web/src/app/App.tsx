@@ -1,35 +1,10 @@
-import { Select } from '../components/ui/select';
 import { ShellNav } from './ShellNav';
-import { formatTime } from '../lib/time';
-import { useEffect, useMemo, useState } from 'react';
-import {
-  Activity,
-  ArrowUpRight,
-  ChevronRight,
-  Clock3,
-  Microchip,
-  Moon,
-  Plus,
-  Search,
-  Server,
-  ShieldCheck,
-  Sun,
-  X,
-} from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Activity, ArrowUpRight, ChevronRight, Moon, Plus, Sun, X } from 'lucide-react';
 import { api } from '../api/client';
-import {
-  users,
-  idle,
-  bad,
-  issueLabels,
-  matchesIssue,
-  detectedGPUs,
-  missingCount,
-  capacityKey,
-  capacityLabel,
-} from '../features/gpu/status';
+import { bad, detectedGPUs, missingCount } from '../features/gpu/status';
 import { Login } from '../features/auth/Login';
-import { NodeCard } from '../features/nodes/NodeCard';
+import { ResourceQuery, type QueryFilters } from '../features/nodes/ResourceQuery';
 import { IncidentLog } from '../features/gpu/IncidentLog';
 import { GPUDetail } from '../features/gpu/GPUDetail';
 import { Enrollment } from '../features/nodes/Enrollment';
@@ -43,110 +18,129 @@ import { Dashboard } from '../features/dashboard/Dashboard';
 import { HeaderClock } from '../components/HeaderClock';
 import { OccupancyTimeline } from '../features/timeline/OccupancyTimeline';
 
+const validPages = new Set(['dashboard', 'overview', 'timeline', 'stats', 'incidents', 'settings']);
+function readUrlState() {
+  const params = new URLSearchParams(window.location.search);
+  const rawPage = params.get('page') || 'dashboard';
+  const page = validPages.has(rawPage) ? rawPage : 'dashboard';
+  const filters: QueryFilters = {
+    search: params.get('q') || '',
+    status: params.get('status') || 'all',
+    sort: params.get('sort') || 'name',
+    free: params.get('free') || '0',
+    model: params.get('model') || '',
+    capacity: params.get('capacity') || '',
+    tag: params.get('tag') || '',
+    nodeId: params.get('node') || '',
+  };
+  const gpu = params.get('gpu');
+  const node = params.get('gpuNode');
+  return {
+    page,
+    filters,
+    selected: node && gpu ? { node, gpu } : null,
+  };
+}
+
 export function App() {
   const { user, ready, signIn, signOut } = useSession();
   const { nodes, updated, error, setError, refresh } = useNodes(user);
-  const [page, setPage] = useState('dashboard'),
+  const initial = useMemo(() => readUrlState(), []);
+  const [page, setPageState] = useState(initial.page),
     [dark, setDark] = useState(localStorage.getItem('gpu-theme') === 'dark'),
-    [selected, setSelected] = useState<{ node: string; gpu: string } | null>(null),
+    [selected, setSelected] = useState<{ node: string; gpu: string } | null>(initial.selected),
+    [timelineTarget, setTimelineTarget] = useState<{ node: string; gpu: string }>({
+      node: '',
+      gpu: '',
+    }),
+    [incidentNode, setIncidentNode] = useState(''),
     [add, setAdd] = useState(false),
     [code, setCode] = useState(''),
     [pending, setPending] = useState(false);
-  const [search, setSearch] = useState(''),
-    [status, setStatus] = useState('all'),
-    [sort, setSort] = useState('name'),
-    [free, setFree] = useState('0'),
-    [model, setModel] = useState(''),
-    [capacity, setCapacity] = useState(''),
-    [tag, setTag] = useState(''),
-    [nodeId, setNodeId] = useState('');
+  const [filters, setFilters] = useState<QueryFilters>(initial.filters);
   useEffect(() => {
     document.documentElement.classList.toggle('dark', dark);
     localStorage.setItem('gpu-theme', dark ? 'dark' : 'light');
   }, [dark]);
-  const clearFilters = () => {
-    setSearch('');
-    setStatus('all');
-    setSort('name');
-    setFree('0');
-    setModel('');
-    setCapacity('');
-    setTag('');
-    setNodeId('');
-  };
-  const hasFilters = !!(
-    search ||
-    model ||
-    capacity ||
-    tag ||
-    nodeId ||
-    status !== 'all' ||
-    free !== '0'
-  );
+  useEffect(() => {
+    const params = new URLSearchParams();
+    if (page !== 'dashboard') params.set('page', page);
+    if (page === 'overview') {
+      if (filters.search) params.set('q', filters.search);
+      if (filters.status !== 'all') params.set('status', filters.status);
+      if (filters.sort !== 'name') params.set('sort', filters.sort);
+      if (filters.free !== '0') params.set('free', filters.free);
+      if (filters.model) params.set('model', filters.model);
+      if (filters.capacity) params.set('capacity', filters.capacity);
+      if (filters.tag) params.set('tag', filters.tag);
+      if (filters.nodeId) params.set('node', filters.nodeId);
+    }
+    if (selected) {
+      params.set('gpuNode', selected.node);
+      params.set('gpu', selected.gpu);
+    }
+    const next = params.toString() ? `?${params.toString()}` : window.location.pathname;
+    if (next !== window.location.search && next !== window.location.pathname + window.location.search) {
+      window.history.replaceState(null, '', next);
+    }
+  }, [page, filters, selected]);
+  useEffect(() => {
+    const onPop = () => {
+      const next = readUrlState();
+      setPageState(next.page);
+      setFilters(next.filters);
+      setSelected(next.selected);
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+  const navigate = useCallback((nextPage: string) => {
+    setPageState(nextPage);
+    const params = new URLSearchParams(window.location.search);
+    if (nextPage === 'dashboard') params.delete('page');
+    else params.set('page', nextPage);
+    const qs = params.toString();
+    window.history.pushState(null, '', qs ? `?${qs}` : window.location.pathname);
+  }, []);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (
+        e.key === '/' &&
+        !(e.target instanceof HTMLInputElement) &&
+        !(e.target instanceof HTMLTextAreaElement) &&
+        !e.metaKey &&
+        !e.ctrlKey
+      ) {
+        e.preventDefault();
+        if (page !== 'overview') navigate('overview');
+        setTimeout(() => document.getElementById('query-search-input')?.focus(), 40);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [page, navigate]);
+  const clearFilters = () =>
+    setFilters({
+      search: '',
+      status: 'all',
+      sort: 'name',
+      free: '0',
+      model: '',
+      capacity: '',
+      tag: '',
+      nodeId: '',
+    });
+  const updateFilters = (patch: Partial<QueryFilters>) =>
+    setFilters((prev) => ({ ...prev, ...patch }));
   const openGPU = (node: string, gpu: string) => setSelected({ node, gpu });
-  const all = nodes.flatMap((n) => detectedGPUs(n).map((g) => ({ g, n })));
-  const online = nodes.filter((n) => n.online).length;
-  const available = all.filter(({ g, n }) => idle(g, n)).length;
+  const all = useMemo(
+    () => nodes.flatMap((n) => detectedGPUs(n).map((g) => ({ g, n }))),
+    [nodes],
+  );
   const faults = all.filter(({ g, n }) => n.online && bad(g)).length;
   const missing = nodes.reduce((sum, n) => sum + (n.online ? missingCount(n) : 0), 0);
-  const models = [...new Set(all.map(({ g }) => g.name))].sort();
-  const tags = [...new Set(nodes.flatMap((n) => n.tags || []))].sort((a, b) => a.localeCompare(b));
-  const capacities = [...new Set(all.map(({ g }) => capacityKey(g)))].sort((a, b) =>
-    a === 'unknown' ? 1 : b === 'unknown' ? -1 : Number(a) - Number(b),
-  );
-  const filtered = useMemo(
-    () =>
-      nodes
-        .filter((n) => !nodeId || n.id === nodeId)
-        .filter((n) => !tag || n.tags?.includes(tag))
-        .map((n) => ({
-          ...n,
-          snapshot: {
-            ...n.snapshot,
-            gpus: (n.snapshot.gpus || []).filter((g) => {
-              const q = search.toLowerCase();
-              return (
-                (!q ||
-                  `${n.name} ${n.snapshot.hostname} ${(n.tags || []).join(' ')} ${g.name} ${users(g).join(' ')}`
-                    .toLowerCase()
-                    .includes(q)) &&
-                (!model || g.name === model) &&
-                (!capacity || capacityKey(g) === capacity) &&
-                (status === 'all' ||
-                  (status === 'idle' && idle(g, n)) ||
-                  (status === 'fault' && n.online && bad(g)) ||
-                  (status.startsWith('issue-') && n.online && matchesIssue(g, status)) ||
-                  (status === 'offline' && !n.online)) &&
-                (Number(free) === 0 ||
-                  (g.memory_total != null &&
-                    g.memory_used != null &&
-                    (g.memory_total - g.memory_used) / 1024 ** 3 >= Number(free)))
-              );
-            }),
-          },
-        }))
-        .filter(
-          (n) =>
-            n.snapshot.gpus!.length ||
-            ((!search ||
-              `${n.name} ${n.snapshot.hostname} ${(n.tags || []).join(' ')}`
-                .toLowerCase()
-                .includes(search.toLowerCase())) &&
-              status === 'all' &&
-              !model &&
-              !capacity &&
-              Number(free) === 0),
-        )
-        .sort((a, b) =>
-          sort === 'idle'
-            ? b.snapshot.gpus!.filter((g) => idle(g, b)).length -
-              a.snapshot.gpus!.filter((g) => idle(g, a)).length
-            : sort === 'fault'
-              ? b.snapshot.gpus!.filter(bad).length - a.snapshot.gpus!.filter(bad).length
-              : a.name.localeCompare(b.name),
-        ),
-    [nodes, search, model, capacity, status, free, sort, tag, nodeId],
-  );
+  const incidentCount = faults + missing;
+  const models = useMemo(() => [...new Set(all.map(({ g }) => g.name))].sort(), [all]);
   const selectedNode = nodes.find((n) => n.id === selected?.node),
     selectedGPU = selectedNode?.snapshot.gpus?.find((g) => g.uuid === selected?.gpu);
   const [createError, setCreateError] = useState('');
@@ -173,13 +167,23 @@ export function App() {
         正在连接面板…
       </div>
     );
-  if (!user) return <Login onLogin={signIn} />;
+  if (!user) return <Login onLogin={signIn} dark={dark} onToggleDark={() => setDark(!dark)} />;
   return (
     <div className={`app-shell${page === 'dashboard' ? ' dashboard-shell' : ''}`}>
-      <ShellNav user={user} page={page} navigate={setPage} logout={() => perform(signOut, false)} />
-      <main className="main">
+      <a href="#main-content" className="skip-link">
+        跳至主内容
+      </a>
+      <ShellNav
+        user={user}
+        page={page}
+        navigate={navigate}
+        logout={() => perform(signOut, false)}
+        nodeCount={nodes.length}
+        incidentCount={incidentCount}
+      />
+      <main className="main" id="main-content">
         <header className="topbar">
-          <div className="breadcrumb">
+          <span className="mobile-brand">CardScope</span><div className="breadcrumb">
             {page !== 'dashboard' && (
               <>
                 <span className="breadcrumb-prefix">
@@ -226,19 +230,7 @@ export function App() {
                           ? '异常日志'
                           : '节点管理'}
               </h1>
-              <p>
-                {page === 'dashboard'
-                  ? '快速了解集群状态，查找可用 GPU，掌握运行健康情况。'
-                  : page === 'overview'
-                    ? '节点状态与 GPU 使用情况'
-                    : page === 'timeline'
-                      ? '按机器和 GPU 回看用户占用、计算与显存使用趋势。'
-                      : page === 'stats'
-                        ? '查看用户的 GPU 占用卡时。'
-                        : page === 'incidents'
-                          ? '按节点和显卡记录异常。持续异常保留一条，解除后保留 30 天。'
-                          : '一次接入，持续上报。所有采集均以普通用户权限运行。'}
-              </p>
+
             </div>
             {user.role === 'admin' && page === 'settings' && (
               <Button
@@ -263,208 +255,70 @@ export function App() {
           )}
           {page === 'dashboard' && (
             <Dashboard
-              onIncidents={() => setPage('incidents')}
+              onIncidents={() => {
+                setIncidentNode('');
+                navigate('incidents');
+              }}
               nodes={nodes}
               updated={updated}
               error={error}
               onGPU={(n, g) => setSelected({ node: n.id, gpu: g.uuid })}
               onQuery={(options = {}) => {
-                setSearch(options.search || '');
-                setNodeId(options.nodeId || '');
-                setStatus(options.status || 'all');
-                setModel(options.model || '');
-                setCapacity(options.capacity || '');
-                setTag('');
-                setFree('0');
-                setSort('name');
-                setPage('overview');
+                setFilters({
+                  search: options.search || '',
+                  nodeId: options.nodeId || '',
+                  status: options.status || 'all',
+                  model: options.model || '',
+                  capacity: options.capacity || '',
+                  tag: '',
+                  free: '0',
+                  sort: 'name',
+                });
+                navigate('overview');
               }}
             />
           )}
           {page === 'overview' && (
-            <>
-              <div className="summary-grid">
-                {[
-                  {
-                    title: '在线节点',
-                    value: online,
-                    unit: `/ ${nodes.length}`,
-                    icon: Server,
-                    note: '在线 / 总数',
-                    tone: 'mint',
-                  },
-                  {
-                    title: 'GPU 总数',
-                    value: all.length,
-                    unit: '张',
-                    icon: Microchip,
-                    note: '',
-                    tone: 'blue',
-                  },
-                  {
-                    title: '空闲 GPU',
-                    value: available,
-                    unit: '张',
-                    icon: Activity,
-                    note: '无计算进程 · 低占用',
-                    tone: 'mint',
-                  },
-                  {
-                    title: '异常 GPU',
-                    value: faults + missing,
-                    unit: '张',
-                    icon: ShieldCheck,
-                    note: `在场异常 ${faults} · 缺失 ${missing}`,
-                    tone: 'amber',
-                  },
-                ].map((v) => (
-                  <div className={'summary ' + v.tone} key={v.title}>
-                    <div className="summary-label">
-                      {v.title}
-                      <v.icon size={18} />
-                    </div>
-                    <div className="summary-value">
-                      {v.value}
-                      <span>{v.unit}</span>
-                    </div>
-                    <div className="summary-note">{v.note}</div>
-                  </div>
-                ))}
-              </div>
-              <div className="section-line">
-                <h2>
-                  计算节点{' '}
-                  <span>
-                    {filtered.length} / {nodes.length}
-                  </span>
-                </h2>
-                <span className="muted tiny">
-                  <Clock3 size={13} />{' '}
-                  {updated ? `更新于 ${formatTime(updated, true)}` : '等待上报'} · 每 5 秒
-                </span>
-              </div>
-              <div className="filters">
-                {nodeId && (
-                  <Button variant="outline" size="sm" onClick={() => setNodeId('')}>
-                    节点：{nodes.find((n) => n.id === nodeId)?.name || nodeId} · 清除定位{' '}
-                    <X size={14} />
-                  </Button>
-                )}
-                <Select
-                  aria-label="节点标签筛选"
-                  value={tag}
-                  onChange={(e) => setTag(e.target.value)}
-                >
-                  <option value="">全部标签</option>
-                  {tags.map((value) => (
-                    <option key={value} value={value}>
-                      {value}
-                    </option>
-                  ))}
-                  {tag && !tags.includes(tag) && <option value={tag}>{tag}（已移除）</option>}
-                </Select>
-                <label className="search">
-                  <Search size={16} />
-                  <input
-                    aria-label="搜索节点或用户"
-                    placeholder="搜索节点、标签、GPU 或使用者…"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                  />
-                </label>
-                <Select
-                  aria-label="GPU 型号"
-                  value={model}
-                  onChange={(e) => setModel(e.target.value)}
-                >
-                  <option value="">全部型号</option>
-                  {models.map((m) => (
-                    <option key={m}>{m}</option>
-                  ))}
-                </Select>
-                <Select
-                  aria-label="显存容量"
-                  value={capacity}
-                  onChange={(e) => setCapacity(e.target.value)}
-                >
-                  <option value="">全部显存容量</option>
-                  {capacities.map((c) => (
-                    <option key={c} value={c}>
-                      {capacityLabel(c)}
-                    </option>
-                  ))}
-                </Select>
-                <Select
-                  aria-label="状态筛选"
-                  value={status}
-                  onChange={(e) => setStatus(e.target.value)}
-                >
-                  <option value="all">全部状态</option>
-                  <option value="idle">空闲</option>
-                  <option value="fault">采集或健康异常</option>
-                  <option value="offline">节点离线</option>
-                  {Object.entries(issueLabels).map(([key, text]) => (
-                    <option key={key} value={'issue-' + key}>
-                      {text}
-                    </option>
-                  ))}
-                </Select>
-                <Select
-                  aria-label="剩余显存筛选"
-                  value={free}
-                  onChange={(e) => setFree(e.target.value)}
-                >
-                  <option value="0">不限剩余显存</option>
-                  {[4, 8, 16, 24, 40, 80].map((v) => (
-                    <option key={v} value={v}>
-                      剩余 ≥ {v} GiB
-                    </option>
-                  ))}
-                </Select>
-                <Select aria-label="排序" value={sort} onChange={(e) => setSort(e.target.value)}>
-                  <option value="name">按名称排序</option>
-                  <option value="idle">空闲优先</option>
-                  <option value="fault">异常优先</option>
-                </Select>
-              </div>
-              {hasFilters && (
-                <div className="filter-result" role="status">
-                  <span>
-                    命中 {filtered.length} 个节点 ·{' '}
-                    {filtered.reduce((v, n) => v + (n.snapshot.gpus?.length || 0), 0)} 条 GPU 记录
-                  </span>
-                  <button className="dash-link" onClick={clearFilters}>
-                    清除全部筛选
-                  </button>
-                </div>
-              )}
-              <div className="node-list">
-                {filtered.map((n) => (
-                  <NodeCard
-                    key={n.id + (nodeId === n.id ? '-located' : '')}
-                    initiallyExpanded={nodeId === n.id}
-                    node={n}
-                    fullNode={nodes.find((v) => v.id === n.id)!}
-                    onGPU={(g) => setSelected({ node: n.id, gpu: g.uuid })}
-                  />
-                ))}
-                {!filtered.length && (
-                  <div className="empty">
-                    <Server size={34} />
-                    <h3>{nodes.length ? '没有符合条件的 GPU' : '开始连接第一台服务器'}</h3>
-                    <p>
-                      {nodes.length
-                        ? '调整筛选条件，查看其他资源。'
-                        : '添加节点后，使用普通用户在服务器运行客户端即可。'}
-                    </p>
-                  </div>
-                )}
-              </div>
-            </>
+            <ResourceQuery
+              nodes={nodes}
+              updated={updated}
+              filters={filters}
+              onChange={updateFilters}
+              onClear={clearFilters}
+              onGPU={(n, g) => setSelected({ node: n.id, gpu: g.uuid })}
+            />
           )}
-          {page === 'incidents' && <IncidentLog nodes={nodes} onGPU={openGPU} />}
-          {page === 'stats' && <UserStats nodes={nodes} models={models} request={api} />}
-          {page === 'timeline' && <OccupancyTimeline nodes={nodes} onGPU={openGPU} />}
+          {page === 'incidents' && (
+            <IncidentLog
+              nodes={nodes}
+              onGPU={openGPU}
+              initialNode={incidentNode}
+              onNode={(id) => {
+                setFilters({
+                  search: '',
+                  nodeId: id,
+                  status: 'all',
+                  model: '',
+                  capacity: '',
+                  tag: '',
+                  free: '0',
+                  sort: 'name',
+                });
+                navigate('overview');
+              }}
+            />
+          )}
+          {page === 'stats' && (
+            <UserStats nodes={nodes} models={models} request={api} onGPU={openGPU} />
+          )}
+          {page === 'timeline' && (
+            <OccupancyTimeline
+              nodes={nodes}
+              onGPU={openGPU}
+              initialNode={timelineTarget.node}
+              initialGPU={timelineTarget.gpu}
+            />
+          )}
           {page === 'settings' && user.role === 'admin' && (
             <Settings
               nodes={nodes}
@@ -545,7 +399,20 @@ export function App() {
       >
         {selectedGPU && selectedNode && (
           <DialogContent wide>
-            <GPUDetail g={selectedGPU} node={selectedNode} />
+            <GPUDetail
+              g={selectedGPU}
+              node={selectedNode}
+              onTimeline={(nodeId, gpuUuid) => {
+                setSelected(null);
+                setTimelineTarget({ node: nodeId, gpu: gpuUuid });
+                navigate('timeline');
+              }}
+              onIncidents={(nodeId) => {
+                setSelected(null);
+                setIncidentNode(nodeId);
+                navigate('incidents');
+              }}
+            />
           </DialogContent>
         )}
       </Dialog>

@@ -91,13 +91,13 @@ test('missing inventory and detected cards requiring reset are counted separatel
   assert.equal(result.detected, 2);
   assert.equal(result.missing, 1);
   assert.equal(result.models[0].total, 2);
-  assert.equal(result.counts.attention, 1);
+  assert.equal(result.counts.critical, 1);
   assert.equal(result.counts.idle, 1);
-  assert.deepEqual(result.issues.map((issue) => issue.title), ['未检测到 1 张 GPU', '驱动要求重置 GPU']);
+  assert.deepEqual(result.issues.map((issue) => issue.title), ['驱动要求重置 GPU', '未检测到 1 张 GPU']);
 });
 
 test('actionable health reasons agree with filtering and state, even with partial metrics', () => {
-  for (const [changes, reason] of [
+  for (const [index, [changes, reason]] of [
     [{ fields: { memory: 'gpu_lost' } }, '驱动报告丢失'],
     [{ fields: { util: 'uncorrectable_ecc' } }, '不可纠正的 ECC 错误'],
     [{ ecc: 5 }, '检测到 ECC 错误'],
@@ -105,10 +105,10 @@ test('actionable health reasons agree with filtering and state, even with partia
     [{ fields: { health: 'recover_imex' } }, '驱动要求恢复 IMEX 域'],
     [{ temperature: 85 }, '温度偏高 · 85°C'],
     [{ status: 'permission_denied' }, '权限不足'],
-  ]) {
+  ].entries()) {
     const card = gpu(changes);
     assert.equal(bad(card), true);
-    assert.equal(gpuState(card, node([card])), 'attention');
+    assert.equal(gpuState(card, node([card])), [0, 1, 3, 4].includes(index) ? 'critical' : 'warning');
     assert.equal(faultReason(card), reason);
     assert.equal(idle(card, node([card])), false);
   }
@@ -120,7 +120,7 @@ test('actionable health reasons agree with filtering and state, even with partia
 test('issue categories retain independent evidence while counting a card once', () => {
   const multi = gpu({ temperature: 91, ecc: 3, fields: { health: 'reset_required' } });
   for (const kind of ['thermal', 'ecc', 'recovery']) assert.equal(matchesIssue(multi, 'issue-' + kind), true);
-  assert.equal(summarize([node([multi])]).counts.attention, 1);
+  assert.equal(summarize([node([multi])]).counts.critical, 1);
   assert.equal(issueDetails(multi).length, 3);
   assert.equal(issueTone(gpu({temperature:85})), 'amber');
   assert.equal(issueTone(multi), 'red');
@@ -198,5 +198,24 @@ test('occupancy distinguishes observed idle from unknown or empty clusters', () 
     const result = summarize(nodes);
     assert.equal(result.occupancy, null);
     assert.equal(result.occupancyCount, 0);
+  }
+});
+
+test('40902 and 40906 keep inventory separate from filtered fault rows', () => {
+  const makeCard = (index, extra = {}) => gpu({ index, uuid: 'fixture-' + index, ...extra });
+  const first = node(Array.from({ length: 5 }, (_, index) =>
+    makeCard(index, index === 2 ? { fields: { health: 'reset_required' } } : {})),
+    { name: '40902', id: '40902', expected: 5 });
+  const second = node([makeCard(0), makeCard(1, { status: 'not_detected' })],
+    { name: '40906', id: '40906', expected: 2 });
+  const both = summarize([first, second]);
+  assert.deepEqual([both.detected, both.missing, both.counts.critical + both.counts.warning], [6, 1, 1]);
+  for (const [n, detected, missing, filter] of [
+    [first, 5, 0, 'issue-recovery'], [second, 1, 1, 'issue-missing'],
+  ]) {
+    const matches = n.snapshot.gpus.filter(g => matchesIssue(g, filter));
+    assert.equal(matches.length, 1);
+    assert.equal(summarize([n]).detected, detected);
+    assert.equal(summarize([n]).missing, missing);
   }
 });

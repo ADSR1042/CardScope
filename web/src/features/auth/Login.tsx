@@ -1,13 +1,22 @@
 import { BrandMark } from '../../components/BrandMark';
 import type { LoginCopy } from '../../types';
 import { useEffect, useState } from 'react';
-import { ArrowUpRight, ShieldCheck } from 'lucide-react';
+import { ArrowUpRight, Eye, EyeOff, Moon, Sun } from 'lucide-react';
 import { api } from '../../api/client';
 import { Button } from '../../components/ui/button';
 import type { User } from '../../types';
 
-export function Login({ onLogin }: { onLogin: (u: User) => void }) {
+export function Login({
+  onLogin,
+  dark = false,
+  onToggleDark,
+}: {
+  onLogin: (u: User) => void;
+  dark?: boolean;
+  onToggleDark?: () => void;
+}) {
   const [copy, setCopy] = useState<LoginCopy | null>(null);
+  const [showPassword, setShowPassword] = useState(false);
   useEffect(() => {
     api<LoginCopy>('/login-copy')
       .then(setCopy)
@@ -20,18 +29,28 @@ export function Login({ onLogin }: { onLogin: (u: User) => void }) {
       <div className="login-art">
         <div className="login-brand">
           <BrandMark />
-          <div className="eyebrow">{copy?.eyebrow}</div>
+          <div className="eyebrow">{copy?.eyebrow || 'CardScope'}</div>
         </div>
         <div className="login-message">
-          <h1>{copy?.title}</h1>
-          <p>{copy?.description}</p>
+          <h1>{copy?.title || 'GPU 集群实时监控'}</h1>
+          {copy?.description?.trim() && <p>{copy.description}</p>}
         </div>
-        <span className="login-caption">{copy?.caption}</span>
+        {copy?.caption?.trim() && <span className="login-caption">{copy.caption}</span>}
       </div>
       <div className="login-panel">
+        {onToggleDark && (
+          <button
+            type="button"
+            className="icon-button login-theme-toggle"
+            onClick={onToggleDark}
+            aria-label={dark ? '切换浅色主题' : '切换深色主题'}
+          >
+            {dark ? <Sun size={18} /> : <Moon size={18} />}
+          </button>
+        )}
         <div className="login-form">
-          <h2>登录 CardScope</h2>
-          <p className="muted">登录 GPU 监控面板</p>
+          <h2>账号登录</h2>
+
           <form
             onSubmit={async (e) => {
               e.preventDefault();
@@ -54,14 +73,34 @@ export function Login({ onLogin }: { onLogin: (u: User) => void }) {
           >
             <label className="form-field">
               账号
-              <input name="username" defaultValue="viewer" autoComplete="username" required />
+              <input
+                name="username"
+                placeholder="viewer / admin"
+                autoComplete="username"
+                required
+              />
             </label>
             <label className="form-field">
               密码
-              <input name="password" type="password" autoComplete="current-password" required />
+              <div className="password-input-wrap">
+                <input
+                  id="login-password" name="password"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="current-password"
+                  required
+                />
+                <button
+                  type="button"
+                  className="password-eye"
+                  aria-label={showPassword ? '隐藏密码' : '显示密码'}
+                  onClick={() => setShowPassword((v) => !v)}
+                >
+                  {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+              </div>
             </label>
             {error && (
-              <p className="error-text" role="alert">
+              <p className="error-text" role="alert" aria-live="assertive">
                 {error}
               </p>
             )}
@@ -70,10 +109,7 @@ export function Login({ onLogin }: { onLogin: (u: User) => void }) {
               <ArrowUpRight size={16} />
             </Button>
           </form>
-          <p className="login-help">
-            <ShieldCheck size={14} />
-            团队账号由管理员提供，无需注册。
-          </p>
+
         </div>
       </div>
     </div>

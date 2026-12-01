@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { LoaderCircle, RefreshCw } from 'lucide-react';
+import { ChevronDown, LoaderCircle, RefreshCw, X } from 'lucide-react';
 import { api } from '../../api/client';
 import { Button } from '../../components/ui/button';
 import { Select } from '../../components/ui/select';
@@ -44,7 +44,14 @@ const palette = [
   '#ad3082',
   '#536714',
 ];
-const knownColors = ['bxk', 'wjl', 'wsk', 'wnz', 'wys'];
+function hashUserColor(name: string) {
+  let h = 2166136261;
+  for (let i = 0; i < name.length; i++) {
+    h ^= name.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return Math.abs(h) % palette.length;
+}
 function userPaint(index: number) {
   return {
     backgroundColor: palette[index % palette.length],
@@ -61,13 +68,21 @@ const hours = (seconds: number) =>
 export function OccupancyTimeline({
   nodes,
   onGPU,
+  initialNode = '',
+  initialGPU = '',
 }: {
   nodes: Node[];
   onGPU: (node: string, uuid: string) => void;
+  initialNode?: string;
+  initialGPU?: string;
 }) {
   const [view, setView] = useState<'users' | 'resources'>('resources');
   const [period, setPeriod] = useState('1'),
-    [selectedNodes, setSelectedNodes] = useState<string[]>([]);
+    [selectedNodes, setSelectedNodes] = useState<string[]>(() =>
+      initialNode ? [initialNode] : [],
+    );
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const pickerRef = useRef<HTMLDivElement>(null);
   const [start, setStart] = useState(() => localDateInput(new Date(Date.now() - 86400000)));
   const [end, setEnd] = useState(() => localDateInput(new Date()));
   const [users, setUsers] = useState('');
@@ -77,7 +92,26 @@ export function OccupancyTimeline({
     [error, setError] = useState('');
   const [detail, setDetail] = useState<Detail | null>(null);
   const tooltipRef = useRef<HTMLDivElement>(null);
-  const colorIds = useRef(new Map(knownColors.map((name, i) => [name, i])));
+  useEffect(() => {
+    if (initialNode) setSelectedNodes([initialNode]);
+  }, [initialNode]);
+  useEffect(() => {
+    if (!pickerOpen) return;
+    const onDown = (e: PointerEvent) => {
+      if (pickerRef.current && !pickerRef.current.contains(e.target as globalThis.Node)) {
+        setPickerOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPickerOpen(false);
+    };
+    window.addEventListener('pointerdown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [pickerOpen]);
   const [tooltipPosition, setTooltipPosition] = useState({ left: 0, top: 0 });
   useLayoutEffect(() => {
     if (!detail || !tooltipRef.current) return;
@@ -190,10 +224,7 @@ export function OccupancyTimeline({
   }
   const gpuLabel = (card: Card) =>
     gpuIndex(card) == null ? card.uuid.slice(-8) : String(gpuIndex(card));
-  for (const name of [...new Set((data?.gpus || []).flatMap((g) => g.runs.map(label)))].sort()) {
-    if (!colorIds.current.has(name)) colorIds.current.set(name, colorIds.current.size);
-  }
-  const paint = (name: string) => userPaint(colorIds.current.get(name) ?? 0);
+  const paint = (name: string) => userPaint(hashUserColor(name));
   return (
     <div className="occupancy-timeline">
       <div className="filters">
@@ -204,91 +235,127 @@ export function OccupancyTimeline({
           <option value="30">最近 30 天</option>
           <option value="custom">自定义时间</option>
         </Select>
-        <details className="timeline-machine-picker">
-          <summary aria-label="选择时间轴机器">
-            {selectedNodes.length === 0
-              ? '全部机器'
-              : selectedNodes.length === 1
-                ? nodes.find((n) => n.id === selectedNodes[0])?.name || '已选 1 台'
-                : `已选 ${selectedNodes.length} 台机器`}
-          </summary>
-          <div className="timeline-machine-options" role="group" aria-label="时间轴机器">
-            <label>
-              <input
-                type="checkbox"
-                checked={selectedNodes.length === 0}
-                onChange={() => setSelectedNodes([])}
-              />
-              全部机器
-            </label>
-            {nodes.map((n) => (
-              <label key={n.id}>
+        <div className="timeline-machine-picker" ref={pickerRef}>
+          <button
+            type="button"
+            className="select-trigger timeline-picker-trigger"
+            aria-label="选择时间轴机器"
+            aria-expanded={pickerOpen}
+            onClick={() => setPickerOpen((v) => !v)}
+          >
+            <span>
+              {selectedNodes.length === 0
+                ? '全部机器'
+                : selectedNodes.length === 1
+                  ? nodes.find((n) => n.id === selectedNodes[0])?.name || '已选 1 台'
+                  : `已选 ${selectedNodes.length} 台机器`}
+            </span>
+            <ChevronDown size={14} className={pickerOpen ? 'rotate' : undefined} />
+          </button>
+          {pickerOpen && (
+            <div className="timeline-machine-options" role="group" aria-label="时间轴机器">
+              <label>
                 <input
                   type="checkbox"
-                  checked={selectedNodes.includes(n.id)}
-                  onChange={(e) =>
-                    setSelectedNodes((prev) =>
-                      e.target.checked ? [...prev, n.id] : prev.filter((id) => id !== n.id),
-                    )
-                  }
+                  checked={selectedNodes.length === 0}
+                  onChange={() => setSelectedNodes([])}
                 />
-                {n.name}
+                全部机器
               </label>
-            ))}
-          </div>
-        </details>
-        {
-          <input
-            aria-label="时间轴用户"
-            placeholder="用户名或 UID，用空格分隔；留空显示全部"
-            value={users}
-            onChange={(e) => {
-              setUsers(e.target.value);
-              setDetail(null);
-            }}
-          />
-        }
+              {nodes.map((n) => (
+                <label key={n.id}>
+                  <input
+                    type="checkbox"
+                    checked={selectedNodes.includes(n.id)}
+                    onChange={(e) =>
+                      setSelectedNodes((prev) =>
+                        e.target.checked ? [...prev, n.id] : prev.filter((id) => id !== n.id),
+                      )
+                    }
+                  />
+                  {n.name}
+                </label>
+              ))}
+            </div>
+          )}
+        </div>
+        <input
+          aria-label="时间轴用户"
+          placeholder="按用户名或 UID 过滤（空格分隔；可与机器组合）"
+          value={users}
+          onChange={(e) => {
+            setUsers(e.target.value);
+            setDetail(null);
+          }}
+        />
         <Button variant="outline" disabled={busy} onClick={() => setRevision((x) => x + 1)}>
           <RefreshCw size={14} className={busy ? 'timeline-spin' : undefined} />
           刷新
         </Button>
       </div>
-      <div className="resource-view-switch" role="group" aria-label="时间轴视图">
-        <button
-          type="button"
-          aria-pressed={view === 'users'}
-          onClick={() => {
-            setView('users');
-            setDetail(null);
-          }}
-        >
-          用户占用
-        </button>
-        <button
-          type="button"
-          aria-pressed={view === 'resources'}
-          onClick={() => {
-            setView('resources');
-            setDetail(null);
-          }}
-        >
-          资源使用
-        </button>
+      <div className="timeline-toolbar-row">
+        <div className="resource-view-switch" role="group" aria-label="时间轴视图">
+          <button
+            type="button"
+            aria-pressed={view === 'resources'}
+            onClick={() => {
+              setView('resources');
+              setDetail(null);
+            }}
+          >
+            资源使用
+          </button>
+          <button
+            type="button"
+            aria-pressed={view === 'users'}
+            onClick={() => {
+              setView('users');
+              setDetail(null);
+            }}
+          >
+            用户占用
+          </button>
+        </div>
+        {data && (
+          <div className="timeline-range muted tiny tabular">
+            {formatDateTime(data.from)} — {formatDateTime(data.to)}
+          </div>
+        )}
       </div>
       {(selectedNodes.length > 0 || users) && (
-        <div className="filter-result">
-          <span>
-            {selectedNodes.length || nodes.length} 台机器范围 ·{' '}
-            {data ? cards.length + ' 张匹配卡' : '读取中'}
-          </span>
+        <div className="filter-result timeline-active-filters" role="status">
+          <div className="timeline-chips">
+            {selectedNodes.length > 0 && (
+              <button
+                type="button"
+                className="filter-chip"
+                onClick={() => setSelectedNodes([])}
+              >
+                机器：
+                {selectedNodes
+                  .map((id) => nodes.find((n) => n.id === id)?.name || id)
+                  .join('、')}{' '}
+                <X size={12} />
+              </button>
+            )}
+            {users && (
+              <button type="button" className="filter-chip" onClick={() => setUsers('')}>
+                用户：{users} <X size={12} />
+              </button>
+            )}
+            <span className="muted tiny">
+              {data ? `命中 ${cards.length} 张 GPU` : '读取中…'}
+            </span>
+          </div>
           <button
+            type="button"
             className="dash-link"
             onClick={() => {
               setSelectedNodes([]);
               setUsers('');
             }}
           >
-            清除机器和用户筛选
+            清除全部筛选
           </button>
         </div>
       )}
@@ -348,11 +415,15 @@ export function OccupancyTimeline({
       )}
       {data && (
         <>
-          <div className="timeline-range muted tiny">
-            {formatDateTime(data.from)} — {formatDateTime(data.to)}
-          </div>
           {view === 'resources' ? (
-            <ResourceTimeline data={data} cards={cards} nodes={nodes} paint={paint} onGPU={onGPU} />
+            <ResourceTimeline
+              data={data}
+              cards={cards}
+              nodes={nodes}
+              paint={paint}
+              onGPU={onGPU}
+              initialGPU={initialGPU}
+            />
           ) : (
             <>
               <div className="timeline-legend" aria-label="用户图例">
@@ -403,10 +474,15 @@ export function OccupancyTimeline({
                     const height = Math.max(32, lanes.length * 20);
                     return (
                       <div className="timeline-gpu" key={card.uuid}>
-                        <span className="timeline-gpu-label" title={`${card.uuid} · ${card.model}`}>
+                        <button
+                          type="button"
+                          className="timeline-gpu-label timeline-gpu-btn"
+                          title={`${card.uuid} · ${card.model}（点击查看详情）`}
+                          onClick={() => onGPU(card.node, card.uuid)}
+                        >
                           <span className="timeline-gpu-model">{shortModel(card.model)}</span>
                           <span>{gpuLabel(card)}</span>
-                        </span>
+                        </button>
                         <div
                           className="timeline-track"
                           style={{ height }}

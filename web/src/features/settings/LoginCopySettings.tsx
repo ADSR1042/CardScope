@@ -1,6 +1,7 @@
 import type { LoginCopy } from '../../types';
 import { useEffect, useState } from 'react';
 import { api } from '../../api/client';
+import { BrandMark } from '../../components/BrandMark';
 import { Button } from '../../components/ui/button';
 
 export function LoginCopySettings() {
@@ -23,6 +24,7 @@ export function LoginCopySettings() {
         </p>
       )}
       {copy && (
+        <div className="login-copy-grid">
         <form
           className="login-copy-form"
           onSubmit={async (e) => {
@@ -67,12 +69,24 @@ export function LoginCopySettings() {
               保存登录页文案
             </Button>
             {saved && (
-              <span className="muted" role="status">
+              <span className="save-ok" role="status">
                 已保存
               </span>
             )}
           </div>
         </form>
+        <aside className="login-copy-preview" aria-label="登录页效果预览">
+          <div className="login-brand">
+            <BrandMark />
+            <div className="eyebrow">{copy.eyebrow || 'CardScope'}</div>
+          </div>
+          <div className="login-preview-body">
+            <h4>{copy.title || 'GPU 集群实时监控'}</h4>
+            {copy.description.trim() && <p>{copy.description}</p>}
+          </div>
+          {copy.caption.trim() && <span className="login-caption">{copy.caption}</span>}
+        </aside>
+        </div>
       )}
     </section>
   );

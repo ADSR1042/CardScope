@@ -122,12 +122,14 @@ export function ResourceTimeline({
   onGPU,
   nodes,
   paint,
+  initialGPU = '',
 }: {
   data: Result;
   cards: Card[];
   onGPU: (node: string, uuid: string) => void;
   nodes: Node[];
   paint: (name: string) => { backgroundColor: string; backgroundImage: string };
+  initialGPU?: string;
 }) {
   const [overlay, setOverlay] = useState(true);
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -136,8 +138,13 @@ export function ResourceTimeline({
   );
   useEffect(() => {
     setHover(null);
-    setExpanded(null);
-  }, [data, cards]);
+    if (initialGPU) {
+      const found = cards.find((c) => c.uuid === initialGPU);
+      setExpanded(found ? JSON.stringify([found.node, found.uuid]) : null);
+    } else {
+      setExpanded(null);
+    }
+  }, [data, cards, initialGPU]);
   useEffect(() => {
     const close = () => setHover(null);
     const key = (e: KeyboardEvent) => {
@@ -222,14 +229,18 @@ export function ResourceTimeline({
           无数据
         </span>
       </div>
-      <label className="overlay-switch">
-        <input type="checkbox" checked={overlay} onChange={(e) => setOverlay(e.target.checked)} />{' '}
-        叠加所选用户占用时段
-      </label>
-      <p className="muted tiny resource-note">
-        每张卡上下对齐：计算 /
-        显存。点击展开趋势；左右方向键查看时间段。百分比为整卡指标，显存按最新已知容量换算。
-      </p>
+      <div className="resource-controls-row">
+        <label className="overlay-switch">
+          <input type="checkbox" checked={overlay} onChange={(e) => setOverlay(e.target.checked)} />{' '}
+          叠加用户占用色带
+        </label>
+        <details className="trend-help">
+          <summary>指标说明</summary>
+          <p>
+            每张卡上下对齐展示计算利用率与显存使用率（均为整卡指标，显存比例按最新已知容量换算）。点击卡行可展开同步双折线图；聚焦热力条后可用方向键 ← / → 逐格查看。
+          </p>
+        </details>
+      </div>
       {!machines.length && <p className="empty">此范围内没有可显示的 GPU。</p>}
       {machines.map((machine) => (
         <section

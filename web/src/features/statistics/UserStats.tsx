@@ -21,16 +21,19 @@ export function UserStats({
   nodes,
   models,
   request,
+  onGPU,
 }: {
   nodes: Node[];
   models: string[];
   request: <T>(path: string) => Promise<T>;
+  onGPU?: (node: string, uuid: string) => void;
 }) {
   const [period, setPeriod] = useState('7'),
     [node, setNode] = useState(''),
     [model, setModel] = useState(''),
     [user, setUser] = useState(''),
-    [sort, setSort] = useState('hours');
+    [sort, setSort] = useState('hours'),
+    [groupBy, setGroupBy] = useState<'user' | 'node'>('user');
   const [start, setStart] = useState(() => localDateInput(new Date(Date.now() - 7 * 86400000))),
     [end, setEnd] = useState(() => localDateInput(new Date()));
   const [result, setResult] = useState<Result | null>(null),
@@ -79,17 +82,86 @@ export function UserStats({
       clearTimeout(timer);
     };
   }, [query, request]);
-  const rows = useMemo(
-    () =>
-      [...(result?.users || [])].sort((a, b) =>
+  const rawRows = result?.users || [];
+  const rows = useMemo(() => {
+    if (groupBy === 'node') {
+      return [...rawRows]
+        .map((r) => ({
+          key: `${r.node}/${r.uid}`,
+          title: r.user || `UID ${r.uid}`,
+          subtitle: `${nodes.find((n) => n.id === r.node)?.name || r.node} · UID ${r.uid}`,
+          hours: r.hours,
+          cards: r.cards,
+          coverage: r.coverage,
+          details: r.details,
+        }))
+        .sort((a, b) =>
+          sort === 'name'
+            ? a.title.localeCompare(b.title) || a.subtitle.localeCompare(b.subtitle)
+            : b.hours - a.hours || a.title.localeCompare(b.title),
+        );
+    }
+    const grouped = new Map<
+      string,
+      {
+        key: string;
+        title: string;
+        uids: Set<string>;
+        nodeIds: Set<string>;
+        hours: number;
+        cardKeys: Set<string>;
+        occSec: number;
+        expSec: number;
+        details: Stat[];
+      }
+    >();
+    for (const r of rawRows) {
+      const gk = (r.user || `UID ${r.uid}`).toLowerCase();
+      const entry = grouped.get(gk) || {
+        key: gk,
+        title: r.user || `UID ${r.uid}`,
+        uids: new Set<string>(),
+        nodeIds: new Set<string>(),
+        hours: 0,
+        cardKeys: new Set<string>(),
+        occSec: 0,
+        expSec: 0,
+        details: [],
+      };
+      entry.uids.add(r.uid);
+      entry.nodeIds.add(r.node);
+      entry.hours += r.hours;
+      for (const d of r.details) {
+        entry.cardKeys.add(`${d.node}/${d.uuid}`);
+        entry.occSec += d.occupancy_seconds;
+        entry.expSec += d.expected_seconds;
+        entry.details.push(d);
+      }
+      grouped.set(gk, entry);
+    }
+    return [...grouped.values()]
+      .map((e) => ({
+        key: e.key,
+        title: e.title,
+        subtitle: `${e.nodeIds.size} 台节点 · UID ${[...e.uids].join(', ')}`,
+        hours: e.hours,
+        cards: e.cardKeys.size,
+        coverage: e.expSec > 0 ? e.occSec / e.expSec : 0,
+        details: e.details,
+      }))
+      .sort((a, b) =>
         sort === 'name'
-          ? a.user.localeCompare(b.user) || a.node.localeCompare(b.node)
-          : b.hours - a.hours || a.user.localeCompare(b.user),
-      ),
-    [result, sort],
-  );
+          ? a.title.localeCompare(b.title)
+          : b.hours - a.hours || a.title.localeCompare(b.title),
+      );
+  }, [rawRows, groupBy, sort, nodes]);
   const nodeName = (id: string) => nodes.find((n) => n.id === id)?.name || id;
   const range = result ? `${formatDateTime(result.from)} — ${formatDateTime(result.to)}` : '';
+  const totalHours = rawRows.reduce((sum, row) => sum + row.hours, 0);
+  const uniqueUsers = new Set(rawRows.map((r) => (r.user || r.uid).toLowerCase())).size;
+  const uniqueCards = new Set(
+    rawRows.flatMap((r) => r.details.map((d) => `${d.node}/${d.uuid}`)),
+  ).size;
   return (
     <>
       <div className="filters stats-filters">
@@ -145,9 +217,31 @@ export function UserStats({
           </label>
         </div>
       )}
-      <div className="section-line">
+      <div className="section-line stats-toolbar">
+        <div className="stats-view-switch" role="group" aria-label="汇总维度">
+          <button
+            type="button"
+            aria-pressed={groupBy === 'user'}
+            onClick={() => {
+              setGroupBy('user');
+              setExpanded(new Set());
+            }}
+          >
+            按用户汇总
+          </button>
+          <button
+            type="button"
+            aria-pressed={groupBy === 'node'}
+            onClick={() => {
+              setGroupBy('node');
+              setExpanded(new Set());
+            }}
+          >
+            按用户 × 节点
+          </button>
+        </div>
         <span className="muted tiny">
-          {range} · 导出按用户和节点汇总，1 张卡占用 1 小时 = 1 GPU·h
+          {range} · 1 张卡占用 1 小时 = 1 GPU·h
         </span>
         <Select aria-label="统计排序" value={sort} onChange={(e) => setSort(e.target.value)}>
           <option value="hours">占用卡时：从高到低</option>
@@ -159,36 +253,50 @@ export function UserStats({
           {error}
         </div>
       )}
-
       {result && (
-        <div className="card-total">
-          <strong>{rows.length} 条节点用户记录</strong>
-          <span>累计占用 {number(rows.reduce((sum, row) => sum + row.hours, 0))} GPU·h</span>
-          {result.incomplete && <span>部分时段归属数据不完整</span>}
+        <div className="stats-kpi-bar">
+          <div>
+            <span>累计占用</span>
+            <strong className="tabular">{number(totalHours)} GPU·h</strong>
+          </div>
+          <div>
+            <span>活跃用户</span>
+            <strong className="tabular">{uniqueUsers} 人</strong>
+          </div>
+          <div>
+            <span>涉及 GPU</span>
+            <strong className="tabular">{uniqueCards} 张</strong>
+          </div>
+          {result.incomplete && (
+            <div className="stats-incomplete-pill" role="status">
+              部分时段采集或归属覆盖不完整，实际用量可能高于统计值
+            </div>
+          )}
         </div>
       )}
       <div className="table-wrap">
-        <table className="user-stats-table">
+        <table className="user-stats-table stats-v2-table">
           <thead>
             <tr>
-              <th>用户 / 节点</th>
-              <th>占用卡时</th>
-              <th>使用卡数</th>
+              <th>{groupBy === 'user' ? '用户' : '用户 / 节点'}</th>
+              <th className="num-col">占用卡时</th>
+              <th className="num-col">使用卡数</th>
+              <th className="num-col">归属覆盖率</th>
             </tr>
           </thead>
           <tbody>
             {rows.map((row) => {
-              const key = row.node + '/' + row.uid,
-                open = expanded.has(key);
+              const open = expanded.has(row.key);
+              const covPct = row.coverage * 100;
               return (
-                <Fragment key={key}>
+                <Fragment key={row.key}>
                   <tr
                     className="user-stats-row"
                     onClick={() =>
                       setExpanded((current) => {
                         const next = new Set(current);
-                        if (next.has(key)) next.delete(key);
-                        else next.add(key);
+                        if (next.has(row.key)) next.delete(row.key);
+                        else next.add(row.key);
                         return next;
                       })
                     }
@@ -197,46 +305,52 @@ export function UserStats({
                       <button
                         className="user-stats-toggle"
                         aria-expanded={open}
-                        aria-controls={'detail-' + key}
+                        aria-controls={'detail-' + row.key}
                         onClick={(e) => {
                           e.stopPropagation();
                           setExpanded((current) => {
                             const next = new Set(current);
-                            if (next.has(key)) next.delete(key);
-                            else next.add(key);
+                            if (next.has(row.key)) next.delete(row.key);
+                            else next.add(row.key);
                             return next;
                           });
                         }}
                       >
                         <ChevronRight size={16} className={open ? 'expanded' : ''} />
                         <span>
-                          {row.user || row.uid}
-                          <small>
-                            {nodeName(row.node)} · UID {row.uid}
-                          </small>
+                          {row.title}
+                          <small>{row.subtitle}</small>
                         </span>
                       </button>
                     </td>
-                    <td>{number(row.hours)}</td>
-                    <td>{row.cards}</td>
+                    <td className="num-col tabular">
+                      <strong>{number(row.hours)}</strong> <span className="muted tiny">GPU·h</span>
+                    </td>
+                    <td className="num-col tabular">{row.cards} 张</td>
+                    <td className={`num-col tabular${covPct < 95 ? ' cov-warn' : ''}`}>
+                      {number(covPct)}%
+                    </td>
                   </tr>
                   {open && (
-                    <tr id={'detail-' + key}>
-                      <td colSpan={3} className="user-stats-detail">
+                    <tr id={'detail-' + row.key}>
+                      <td colSpan={4} className="user-stats-detail">
                         <table>
                           <thead>
                             <tr>
+                              {groupBy === 'user' && <th>节点</th>}
                               <th>GPU</th>
                               <th>型号</th>
-                              <th>占用卡时</th>
-                              <th>归属覆盖率</th>
+                              <th className="num-col">占用卡时</th>
+                              <th className="num-col">归属覆盖率</th>
                             </tr>
                           </thead>
                           <tbody>
                             {[...row.details]
                               .sort((a, b) => {
+                                const nc = nodeName(a.node).localeCompare(nodeName(b.node));
+                                if (nc !== 0) return nc;
                                 const gpus =
-                                  nodes.find((n) => n.id === row.node)?.snapshot.gpus || [];
+                                  nodes.find((n) => n.id === a.node)?.snapshot.gpus || [];
                                 const ai =
                                     gpus.find((g) => g.uuid === a.uuid)?.index ??
                                     Number.MAX_SAFE_INTEGER,
@@ -253,14 +367,27 @@ export function UserStats({
                                   .find((n) => n.id === d.node)
                                   ?.snapshot.gpus?.find((g) => g.uuid === d.uuid);
                                 return (
-                                  <tr key={d.uuid}>
+                                  <tr key={`${d.node}/${d.uuid}`}>
+                                    {groupBy === 'user' && <td>{nodeName(d.node)}</td>}
                                     <td>
-                                      {gpu ? `GPU ${gpu.index}` : d.uuid}
+                                      {gpu && onGPU ? (
+                                        <button
+                                          type="button"
+                                          className="dash-link"
+                                          onClick={() => onGPU(d.node, d.uuid)}
+                                        >
+                                          GPU {gpu.index} ↗
+                                        </button>
+                                      ) : (
+                                        <span>{gpu ? `GPU ${gpu.index}` : d.uuid}</span>
+                                      )}
                                       <small className="mono">{d.uuid}</small>
                                     </td>
                                     <td>{d.model}</td>
-                                    <td>{number(d.occupied_hours)}</td>
-                                    <td>
+                                    <td className="num-col tabular">
+                                      {number(d.occupied_hours)} GPU·h
+                                    </td>
+                                    <td className="num-col tabular">
                                       {number(d.coverage * 100)}%
                                       <small>
                                         {number(d.occupancy_seconds / 3600)} /{' '}
