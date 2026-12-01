@@ -72,6 +72,16 @@ function ClusterTrend({
   const end = selection && last > 0 ? Math.max(start + 1, indexAt(selection[1])) : last;
   const zoomed = start > 0 || end < last;
   const chart = useRef<HTMLDivElement>(null);
+  const gesture = useRef<{
+    id: number;
+    origin: number;
+    left: number;
+    width: number;
+    start: number;
+    end: number;
+    select: boolean;
+  } | null>(null);
+  const [band, setBand] = useState<{ left: number; width: number } | null>(null);
   const hasData = !error && points.some((p) => p.util != null || p.occupancy != null);
   const zoom = useCallback(
     (factor: number, anchor: number) => {
@@ -198,7 +208,103 @@ function ClusterTrend({
           </button>
         </div>
       ) : hasData ? (
-        <div className="dash-chart" ref={chart}>
+        <div
+          className="dash-chart"
+          ref={chart}
+          style={{
+            position: 'relative',
+            touchAction: 'pan-y',
+            userSelect: 'none',
+            cursor: zoomed ? 'grab' : 'crosshair',
+          }}
+          onDoubleClick={() => setSelection(null)}
+          onPointerDown={(e) => {
+            if (e.button !== 0 || !e.isPrimary || last < 2) return;
+            const box = e.currentTarget
+              .querySelector('.recharts-cartesian-grid')
+              ?.getBoundingClientRect();
+            if (
+              !box?.width ||
+              e.clientX < box.left ||
+              e.clientX > box.right ||
+              e.clientY < box.top ||
+              e.clientY > box.bottom
+            )
+              return;
+            gesture.current = {
+              id: e.pointerId,
+              origin: e.clientX,
+              left: box.left,
+              width: box.width,
+              start,
+              end,
+              select: !zoomed || e.shiftKey,
+            };
+            e.currentTarget.setPointerCapture(e.pointerId);
+          }}
+          onPointerMove={(e) => {
+            const g = gesture.current;
+            if (!g || g.id !== e.pointerId) return;
+            const x = Math.max(g.left, Math.min(g.left + g.width, e.clientX));
+            if (g.select) {
+              setBand({
+                left: Math.min(g.origin, x) - e.currentTarget.getBoundingClientRect().left,
+                width: Math.abs(x - g.origin),
+              });
+            } else {
+              const span = g.end - g.start;
+              const first = Math.max(
+                0,
+                Math.min(
+                  last - span,
+                  g.start + Math.round(((g.origin - e.clientX) * span) / g.width),
+                ),
+              );
+              setSelection([points[first].at, points[first + span].at]);
+            }
+          }}
+          onPointerUp={(e) => {
+            const g = gesture.current;
+            if (!g || g.id !== e.pointerId) return;
+            if (g.select && Math.abs(g.origin - e.clientX) > 4) {
+              const at = (x: number) =>
+                Math.min(
+                  last,
+                  Math.max(
+                    0,
+                    g.start +
+                      Math.round(
+                        (g.end - g.start) * Math.min(1, Math.max(0, (x - g.left) / g.width)),
+                      ),
+                  ),
+                );
+              const a = at(g.origin),
+                b = at(e.clientX);
+              if (a !== b) setSelection([points[Math.min(a, b)].at, points[Math.max(a, b)].at]);
+            }
+            gesture.current = null;
+            setBand(null);
+          }}
+          onLostPointerCapture={() => {
+            gesture.current = null;
+            setBand(null);
+          }}
+        >
+          {band && (
+            <div
+              aria-hidden="true"
+              style={{
+                position: 'absolute',
+                top: 8,
+                bottom: 30,
+                ...band,
+                pointerEvents: 'none',
+                background: 'var(--accent)',
+                opacity: 0.22,
+                zIndex: 1,
+              }}
+            />
+          )}
           <ResponsiveContainer width="100%" height="100%">
             <AreaChart
               data={points.slice(start, end + 1)}
@@ -283,8 +389,8 @@ function ClusterTrend({
         <div className="dash-zoom-controls">
           <small>
             {zoomed
-              ? `${formatDateTime(points[start].at)} – ${formatDateTime(points[end].at)}`
-              : '在曲线上滚动鼠标滚轮缩放'}
+              ? `${formatDateTime(points[start].at)} – ${formatDateTime(points[end].at)} · 左键拖动平移`
+              : '滚轮缩放 · 左键拖选放大 · 双击复位'}
           </small>
           <button
             type="button"
