@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -60,6 +61,63 @@ func TestSQLite136FileMigrationAndReopen(t *testing.T) {
 		}
 		if err := db.Close(); err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+func TestSQLiteStatisticsIndexAndReadPool(t *testing.T) {
+	h := testHub(t)
+	if got := h.readers.Stats().MaxOpenConnections; got != 4 {
+		t.Fatalf("statistics read pool size = %d, want 4", got)
+	}
+	plans, err := h.DB.Query("EXPLAIN QUERY PLAN "+statsQuery, 3600000, 0, 1, "", "", "", "", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer plans.Close()
+	used := false
+	for plans.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := plans.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(detail, "COVERING INDEX rollups_stats_covering") {
+			used = true
+		}
+	}
+	if err := plans.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if !used {
+		t.Fatal("statistics query plan does not use lookup index")
+	}
+}
+
+func TestRemoveRedundantStatisticsIndex(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "upgrade.db")
+	db, err := openStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("CREATE INDEX rollups_stats_lookup ON rollups(res,bucket,node,uuid,user_id)"); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	db.Close()
+	for i := 0; i < 2; i++ {
+		db, err = openStore(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var redundant, covering int
+		err = db.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='index' AND name='rollups_stats_lookup'").Scan(&redundant)
+		if err == nil {
+			err = db.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='index' AND name='rollups_stats_covering'").Scan(&covering)
+		}
+		db.Close()
+		if err != nil || redundant != 0 || covering != 1 {
+			t.Fatalf("reopen %d: redundant=%d covering=%d error=%v", i, redundant, covering, err)
 		}
 	}
 }

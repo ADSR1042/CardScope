@@ -8,7 +8,7 @@ import (
 )
 
 func (h *Hub) nodes(w http.ResponseWriter) {
-	rows, e := h.DB.Query(`
+	rows, e := h.readers.Query(`
 		SELECT id, name, expected, networks, snapshot, sample_at, received_at, token_hash, created, tags
 		FROM nodes
 		ORDER BY name

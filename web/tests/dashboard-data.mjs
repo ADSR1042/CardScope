@@ -14,7 +14,7 @@ const statusURL = await moduleURL('../src/features/gpu/status.ts');
 const { summarize, gpuState } = await import(
   await moduleURL('../src/features/dashboard/summary.ts', { '../gpu/status': statusURL })
 );
-const { idle, capacityKey } = await import(statusURL);
+const { idle, capacityKey, bad, faultReason, matchesIssue, issueTone, issueDetails } = await import(statusURL);
 const gpu = (changes = {}) => ({
   uuid: 'gpu',
   name: 'GPU model',
@@ -84,6 +84,55 @@ test('state categories partition detected cards and model counts include mixed m
   assert.equal(result.models[0].idle, 1);
   assert.equal(result.models[0].total, 3);
 });
+test('missing inventory and detected cards requiring reset are counted separately', () => {
+  const reset = gpu({ fields: { health: 'reset_required' }, process_status: 'unsupported' });
+  const missing = gpu({ uuid: 'missing', status: 'not_detected' });
+  const result = summarize([node([gpu(), reset, missing])]);
+  assert.equal(result.detected, 2);
+  assert.equal(result.missing, 1);
+  assert.equal(result.models[0].total, 2);
+  assert.equal(result.counts.attention, 1);
+  assert.equal(result.counts.idle, 1);
+  assert.deepEqual(result.issues.map((issue) => issue.title), ['未检测到 1 张 GPU', '驱动要求重置 GPU']);
+});
+
+test('actionable health reasons agree with filtering and state, even with partial metrics', () => {
+  for (const [changes, reason] of [
+    [{ fields: { memory: 'gpu_lost' } }, '驱动报告丢失'],
+    [{ fields: { util: 'uncorrectable_ecc' } }, '不可纠正的 ECC 错误'],
+    [{ ecc: 5 }, '检测到 ECC 错误'],
+    [{ fields: { health: 'bus_reset' } }, '驱动要求重置 PCIe 总线'],
+    [{ fields: { health: 'recover_imex' } }, '驱动要求恢复 IMEX 域'],
+    [{ temperature: 85 }, '温度偏高 · 85°C'],
+    [{ status: 'permission_denied' }, '权限不足'],
+  ]) {
+    const card = gpu(changes);
+    assert.equal(bad(card), true);
+    assert.equal(gpuState(card, node([card])), 'attention');
+    assert.equal(faultReason(card), reason);
+    assert.equal(idle(card, node([card])), false);
+  }
+  const limited = gpu({ process_status: 'unsupported', fields: { power: 'unsupported' } });
+  assert.equal(bad(limited), false);
+  assert.equal(gpuState(limited, node([limited])), 'unknown');
+});
+
+test('issue categories retain independent evidence while counting a card once', () => {
+  const multi = gpu({ temperature: 91, ecc: 3, fields: { health: 'reset_required' } });
+  for (const kind of ['thermal', 'ecc', 'recovery']) assert.equal(matchesIssue(multi, 'issue-' + kind), true);
+  assert.equal(summarize([node([multi])]).counts.attention, 1);
+  assert.equal(issueDetails(multi).length, 3);
+  assert.equal(issueTone(gpu({temperature:85})), 'amber');
+  assert.equal(issueTone(multi), 'red');
+  const timeout = gpu({status:'timeout'});
+  assert.equal(matchesIssue(timeout, 'issue-unresponsive'), true);
+  assert.equal(matchesIssue(timeout, 'issue-recovery'), false);
+  assert.match(issueDetails(timeout)[0].evidence, /尚未确认/);
+  const lost = gpu({status:'gpu_lost'});
+  assert.equal(matchesIssue(lost, 'issue-driver_lost'), true);
+  assert.equal(matchesIssue(lost, 'issue-missing'), false);
+});
+
 test('empty clusters have no fabricated utilization or capacity', () => {
   const result = summarize([]);
   assert.equal(result.detected, 0);
@@ -121,4 +170,33 @@ test('same-name 4090 cards split by total VRAM with shared query keys', () => {
     );
   }
   assert.equal(new Set(result.models.map((m) => m.key)).size, 3);
+});
+
+test('occupancy counts cards with compute processes independently of utilization and users', () => {
+  const result = summarize([
+    node([
+      gpu({ util: 0, processes: [{ user: 'alice' }, { user: 'bob' }] }),
+      gpu({ util: null, memory_used: null, processes: [{ user: '' }] }),
+      gpu({ util: 99, memory_used: 12 * 1024 ** 3 }),
+      gpu({ process_status: 'unknown', processes: [{ user: 'alice' }] }),
+      gpu({ status: 'error', processes: [{ user: 'alice' }] }),
+    ]),
+    node([gpu({ processes: [{ user: 'alice' }] })], { online: false }),
+  ]);
+  assert.equal(result.occupiedCount, 2);
+  assert.equal(result.occupancyCount, 3);
+  assert.ok(Math.abs(result.occupancy - 200 / 3) < 1e-10);
+});
+
+test('occupancy distinguishes observed idle from unknown or empty clusters', () => {
+  assert.equal(summarize([node([gpu()])]).occupancy, 0);
+  for (const nodes of [
+    [],
+    [node([gpu()], { online: false })],
+    [node([gpu({ process_status: 'unknown' })])],
+  ]) {
+    const result = summarize(nodes);
+    assert.equal(result.occupancy, null);
+    assert.equal(result.occupancyCount, 0);
+  }
 });

@@ -61,6 +61,8 @@ try {
   await page.getByRole('button', { name: '进入面板', exact: true }).click();
   await page.getByRole('button', { name: '资源查询', exact: true }).click();
   await page.getByRole('heading', { name: '资源查询', exact: true }).waitFor();
+  await expect(page.getByRole('button', { name: '添加节点', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: '节点管理', exact: true }).click();
   await page.getByRole('button', { name: '添加节点', exact: true }).first().click();
   await page.getByLabel('节点名称', { exact: true }).fill('Structure test node');
   await page.getByRole('button', { name: '生成接入码', exact: true }).click();

@@ -9,6 +9,25 @@ import (
 	"time"
 )
 
+// Aggregate the selected time range once, then join the small result to GPU metadata.
+// MATERIALIZED prevents SQLite from repeating the time-range scan for each GPU.
+const statsQuery = `WITH totals AS MATERIALIZED (
+ SELECT r.node,r.uuid,r.user_id,MAX(r.user_name) AS user_name,
+ SUM(r.occupied) AS occupied,SUM(r.weighted) AS weighted,
+ SUM(r.occupancy_valid) AS occupancy_valid,SUM(r.util_valid) AS util_valid,
+ SUM(r.attribution_valid) AS attribution_valid
+ FROM rollups r INDEXED BY rollups_stats_covering
+ WHERE r.res=?1 AND r.bucket>=?2 AND r.bucket<?3
+ AND (?4='' OR r.node=?5)
+ AND (?6='' OR (r.node,r.uuid) IN (SELECT node,uuid FROM gpus WHERE name=?7))
+ GROUP BY r.node,r.uuid,r.user_id
+)
+SELECT g.node,g.uuid,g.name,COALESCE(r.user_id,''),COALESCE(r.user_name,''),
+COALESCE(r.occupied,0),COALESCE(r.weighted,0),COALESCE(r.occupancy_valid,0),COALESCE(r.util_valid,0),g.first_seen,COALESCE(r.attribution_valid,0)
+FROM gpus g LEFT JOIN totals r ON g.node=r.node AND g.uuid=r.uuid
+WHERE (?4='' OR g.node=?5) AND (?6='' OR g.name=?7) AND g.first_seen<?8
+ORDER BY g.node,g.uuid,r.user_id`
+
 func safeCSV(s string) string {
 	trimmed := strings.TrimLeft(s, " \t\r\n")
 	startsWithFormula := strings.ContainsAny(trimmed[:min(1, len(trimmed))], "=+-@")
@@ -21,32 +40,7 @@ func safeCSV(s string) string {
 func (h *Hub) stats(w http.ResponseWriter, r *http.Request, export bool) {
 	from, to, res := queryRange(r)
 	q := r.URL.Query()
-	rows, e := h.DB.Query(`
-		SELECT
-			g.node,
-			g.uuid,
-			g.name,
-			COALESCE(r.user_id, ''),
-			COALESCE(MAX(r.user_name), ''),
-			COALESCE(SUM(r.occupied), 0),
-			COALESCE(SUM(r.weighted), 0),
-			COALESCE(SUM(r.occupancy_valid), 0),
-			COALESCE(SUM(r.util_valid), 0),
-			g.first_seen,
-			COALESCE(SUM(r.attribution_valid), 0)
-		FROM gpus AS g
-		LEFT JOIN rollups AS r
-		  ON g.node = r.node
-		 AND g.uuid = r.uuid
-		 AND r.res = ?
-		 AND r.bucket >= ?
-		 AND r.bucket < ?
-		WHERE (? = '' OR g.node = ?)
-		  AND (? = '' OR g.name = ?)
-		  AND g.first_seen < ?
-		GROUP BY g.node, g.uuid, r.user_id
-		ORDER BY g.node, g.uuid, r.user_id
-	`, res, from, to, q.Get("node"), q.Get("node"), q.Get("model"), q.Get("model"), to)
+	rows, e := h.readers.QueryContext(r.Context(), statsQuery, res, from, to, q.Get("node"), q.Get("node"), q.Get("model"), q.Get("model"), to)
 	if e != nil {
 		fail(w, 500, "查询失败")
 		return
@@ -55,7 +49,7 @@ func (h *Hub) stats(w http.ResponseWriter, r *http.Request, export bool) {
 	for rows.Next() {
 		var s statRow
 		var first int64
-		rows.Scan(
+		e = rows.Scan(
 			&s.Node,
 			&s.UUID,
 			&s.Model,
@@ -68,6 +62,11 @@ func (h *Hub) stats(w http.ResponseWriter, r *http.Request, export bool) {
 			&first,
 			&s.AttributionValid,
 		)
+		if e != nil {
+			rows.Close()
+			fail(w, 500, "查询失败")
+			return
+		}
 		s.Occupied = max(0, s.Occupied/3600)
 		s.Weighted = max(0, s.Weighted/3600)
 		s.Expected = max(0, float64(min(to, time.Now().UnixMilli())-max(from, first))/1000)
@@ -78,6 +77,10 @@ func (h *Hub) stats(w http.ResponseWriter, r *http.Request, export bool) {
 		out = append(out, s)
 	}
 	rows.Close()
+	if e = rows.Err(); e != nil {
+		fail(w, 500, "查询失败")
+		return
+	}
 	// 用户覆盖率取整张卡的“用户归属完整”时长，而非该用户恰好持卡的时长。
 	// 未知进程会降低覆盖率，已知用户的持卡观测仍保留；不能把观测不完整误写成零占用。
 	parent := map[string]statRow{}
@@ -102,7 +105,7 @@ func (h *Hub) stats(w http.ResponseWriter, r *http.Request, export bool) {
 		filtered = append(filtered, s)
 	}
 	if q.Get("view") == "users" {
-		userStatsResponse(w, filtered, parent, export, from, to)
+		h.userStatsResponse(w, r, filtered, parent, export, from, to)
 		return
 	}
 	if export {

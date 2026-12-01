@@ -3,7 +3,7 @@
 服务端和客户端都使用普通用户运行，不需要 sudo。发行包内有两个入口，
 `install-hub.sh` 和 `install-agent.sh`。解压发行包后，在其目录中执行。
 
-机器需要 Bash、Python 3.8+、用户 crontab、flock，以及已经运行的 cron/crond
+机器需要 Bash、Python 3.6+、用户 crontab、flock，以及已经运行的 cron/crond
 服务。脚本写入当前用户的 `@reboot` 和每分钟守护任务，保留其他 cron 任务。
 进程退出后会在下一分钟重启。安装时缺少 cron 会报错，不会宣称自启成功。
 如果管理员禁用了用户 cron，或者用户目录开机时不可访问，需要管理员先处理；

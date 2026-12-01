@@ -686,8 +686,18 @@
 .dash-trend {
   padding: 20px;
 }
+.dash-zoom-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--muted);
+}
+.dash-zoom-controls button { white-space: nowrap; }
+.dash-zoom-controls button:disabled { opacity: .45; }
+.dash-chart .recharts-brush { touch-action: none; }
 .dash-chart {
-  height: 120px;
+  height: 156px;
 }
 .dash-trend-value {
   margin: 10px 0 6px;
@@ -697,4 +707,37 @@
 }
 .dash-footnote {
   margin-top: 8px;
+}
+
+.dashboard {
+  --dash-occupancy: #687bd4;
+}
+.dark .dashboard {
+  --dash-occupancy: #a2b2ff;
+}
+.dash-occupancy-value strong {
+  color: var(--dash-occupancy);
+}
+.dash-occupancy-value small {
+  font-size: 11px;
+}
+.dash-trend-legend {
+  display: flex;
+  justify-content: center;
+  gap: 20px;
+  color: var(--muted);
+  font-size: 11px;
+  margin-top: 8px;
+}
+.dash-trend-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.dash-trend-legend i {
+  width: 18px;
+  border-top: 2px solid var(--accent);
+}
+.dash-trend-legend i.occupancy {
+  border-top: 2px dashed var(--dash-occupancy);
 }

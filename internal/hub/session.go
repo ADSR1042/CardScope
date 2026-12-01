@@ -20,7 +20,7 @@ func (h *Hub) session(r *http.Request) (user, error) {
 	if e != nil {
 		return u, e
 	}
-	e = h.DB.QueryRow(`
+	e = h.readers.QueryRowContext(r.Context(), `
 		SELECT a.username, a.role, s.csrf
 		FROM sessions AS s
 		JOIN accounts AS a ON s.username = a.username

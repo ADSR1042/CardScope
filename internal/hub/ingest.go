@@ -208,6 +208,9 @@ func ingest(db *sql.DB, s model.Snapshot) error {
 				}
 			}
 		}
+		if e = logGPUIncidents(tx, old, s); e != nil {
+			return e
+		}
 		if _, e = tx.Exec("UPDATE nodes SET snapshot=?,sample_at=? WHERE id=?", marshal(s), s.At, s.NodeID); e != nil {
 			return e
 		}

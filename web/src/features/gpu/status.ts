@@ -12,8 +12,7 @@ export const users = (g: GPU) => [...new Set((g.processes || []).map((p) => p.us
 export const idle = (g: GPU, n: Node) =>
   n.online &&
   g.status === 'ok' &&
-  !g.fields?.health &&
-  (g.temperature == null || g.temperature < 85) &&
+  !bad(g) &&
   g.process_status === 'ok' &&
   !(g.processes || []).length &&
   g.util != null &&
@@ -22,14 +21,83 @@ export const idle = (g: GPU, n: Node) =>
   g.memory_total != null &&
   g.memory_total > 0 &&
   g.memory_used / g.memory_total < 0.05;
-export const bad = (g: GPU) => g.status !== 'ok' || !!g.fields?.health;
+// Optional metrics may be unsupported on healthy cards. Promote only explicit
+// device errors; process attribution and telemetry completeness are separate.
+const deviceErrors = new Set(['gpu_lost', 'reset_required', 'uncorrectable_ecc']);
+function faultCodes(g: GPU) {
+  const codes = new Set<string>();
+  if (g.status !== 'ok') codes.add(g.status);
+  if (g.status === 'not_detected') return codes;
+  if (g.fields?.health) codes.add(g.fields.health);
+  for (const value of Object.values(g.fields || {})) {
+    if (deviceErrors.has(value)) codes.add(value);
+  }
+  if ((g.ecc ?? 0) > 0) codes.add('ecc_errors_observed');
+  if ((g.temperature ?? 0) >= 85) codes.add('high_temperature');
+  return codes;
+}
+export const issueLabels = {
+  thermal: '温度告警',
+  ecc: 'ECC 内存错误',
+  driver_lost: '驱动报告掉卡',
+  missing: '设备未检测到',
+  recovery: '驱动要求恢复',
+  unresponsive: '查询无响应',
+  collection: '其他采集或健康异常',
+} as const;
+type IssueKind = keyof typeof issueLabels;
+const categories: Record<string, IssueKind> = {
+  high_temperature: 'thermal', ecc_errors_observed: 'ecc', uncorrectable_ecc: 'ecc',
+  gpu_lost: 'driver_lost', not_detected: 'missing', timeout: 'unresponsive',
+  reset_required: 'recovery', reboot_required: 'recovery', drain_p2p: 'recovery',
+  drain_reset: 'recovery', recover_imex: 'recovery', bus_reset: 'recovery',
+  system_reboot: 'recovery', recovery_required: 'recovery',
+};
+function issueKind(code: string): IssueKind { return categories[code] || 'collection'; }
+export function matchesIssue(g: GPU, filter: string) {
+  return [...faultCodes(g)].some(code => 'issue-' + issueKind(code) === filter);
+}
+export function issueTone(g: GPU) {
+  const critical = [...faultCodes(g)].some(code =>
+    code === 'uncorrectable_ecc' || ['missing', 'driver_lost', 'recovery'].includes(issueKind(code)));
+  return critical ? 'red' : 'amber';
+}
+export function issueDetails(g: GPU) {
+  return [...faultCodes(g)].map(code => {
+    let evidence = label(code);
+    if (code === 'high_temperature') evidence = `本次温度 ${g.temperature}°C，面板告警线 85°C`;
+    if (code === 'ecc_errors_observed') evidence = `驱动累计报告不可纠正 ECC 错误${g.ecc != null ? ' ' + g.ecc + ' 次' : ''}，本轮新增次数未知`;
+    if (code === 'gpu_lost') evidence = '驱动返回 GPU_IS_LOST，当前设备句柄已无法访问';
+    if (code === 'not_detected') evidence = '设备清单中已找不到这个 UUID，保留最后观测记录';
+    if (code === 'timeout') evidence = '采集查询在截止时间内未返回，驱动是否卡死尚未确认';
+    return { code, category: issueLabels[issueKind(code)], evidence };
+  });
+}
+export const bad = (g: GPU) => faultCodes(g).size > 0;
+export const detectedGPUs = (n: Node) => (n.snapshot.gpus || []).filter((g) => g.status !== 'not_detected');
+export function missingCount(n: Node) {
+  const detected = detectedGPUs(n).length;
+  return Math.max((n.snapshot.gpus || []).length, n.expected) - detected;
+}
+export const faultReason = (g: GPU) =>
+  [...faultCodes(g)].map((code) => code === 'high_temperature' ? `温度偏高 · ${g.temperature}°C` : label(code)).join('；');
 const labels: Record<string, string> = {
   ok: '正常',
   unsupported: '不支持',
   permission_denied: '权限不足',
   query_failed: '采集失败',
   timeout: '查询超时',
-  not_detected: '未检测到',
+  not_detected: '设备未检测到',
+  reset_required: '驱动要求重置 GPU',
+  reboot_required: '驱动要求重启节点',
+  drain_p2p: '驱动要求停止 P2P 通信',
+  drain_reset: '驱动要求停止通信并重置 GPU',
+  recover_imex: '驱动要求恢复 IMEX 域',
+  bus_reset: '驱动要求重置 PCIe 总线',
+  system_reboot: '驱动要求重启系统',
+  uncorrectable_ecc: '不可纠正的 ECC 错误',
+  recovery_required: '驱动要求恢复操作',
+  ecc_errors_observed: '检测到 ECC 错误',
   gpu_lost: '驱动报告丢失',
   unknown: '未知',
   wsl_limited: 'WSL 进程信息受限',

@@ -13,11 +13,12 @@ import (
 // Hub 同时提供网页与上报 API。mu 串行化接入码兑换、凭据更新、上报和清理，
 // 使“校验凭据后写入”等多步操作不会与撤销操作交错；限速计数使用独立的 rateMu。
 type Hub struct {
-	DB     *sql.DB
-	mu     sync.Mutex
-	rateMu sync.Mutex
-	rates  map[string]*rate
-	quit   chan struct{}
+	DB      *sql.DB
+	readers *sql.DB
+	mu      sync.Mutex
+	rateMu  sync.Mutex
+	rates   map[string]*rate
+	quit    chan struct{}
 }
 type rate struct {
 	Count int
@@ -45,7 +46,12 @@ func Open(path string) (*Hub, error) {
 		return nil, e
 	}
 	os.Chmod(path, 0600)
-	h := &Hub{DB: db, rates: map[string]*rate{}, quit: make(chan struct{})}
+	readers, e := openReaders(path)
+	if e != nil {
+		db.Close()
+		return nil, e
+	}
+	h := &Hub{DB: db, readers: readers, rates: map[string]*rate{}, quit: make(chan struct{})}
 	return h, nil
 }
-func (h *Hub) Close() { close(h.quit); h.DB.Close() }
+func (h *Hub) Close() { close(h.quit); h.readers.Close(); h.DB.Close() }

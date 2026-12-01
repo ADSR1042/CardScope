@@ -86,8 +86,10 @@ func GPU(uuid string) model.GPU {
 		Processes:     []model.Process{},
 		ProcessStatus: "query_failed",
 	}
-	if strings.Contains(e.Error(), "gpu_lost") {
-		g.Status = "gpu_lost"
+	switch e.Error() {
+	case "gpu_lost", "uncorrectable_ecc", "reset_required":
+		g.Status = e.Error()
+		g.Fields["health"] = g.Status
 	}
 	if strings.Contains(e.Error(), "permission_denied") {
 		g.Status = "permission_denied"

@@ -1,5 +1,5 @@
 import type { GPU, Node } from '../../types';
-import { bad, idle, capacityKey } from '../gpu/status';
+import { bad, idle, capacityKey, detectedGPUs, missingCount, faultReason } from '../gpu/status';
 
 export type GPUState = 'idle' | 'busy' | 'attention' | 'unknown' | 'offline';
 export const stateLabels: Record<GPUState, string> = {
@@ -11,7 +11,7 @@ export const stateLabels: Record<GPUState, string> = {
 };
 export function gpuState(g: GPU, n: Node): GPUState {
   if (!n.online) return 'offline';
-  if (bad(g) || (g.temperature != null && g.temperature >= 85)) return 'attention';
+  if (bad(g)) return 'attention';
   if (idle(g, n)) return 'idle';
   if (g.process_status !== 'ok' || g.util == null || g.memory_used == null || !g.memory_total)
     return 'unknown';
@@ -33,9 +33,11 @@ export function summarize(nodes: Node[]) {
   let detected = 0,
     missing = 0,
     utilSum = 0,
-    utilCount = 0;
+    utilCount = 0,
+    occupiedCount = 0,
+    occupancyCount = 0;
   for (const n of nodes) {
-    const gpus = n.snapshot.gpus || [];
+    const gpus = detectedGPUs(n);
     if (!n.online)
       issues.push({
         key: n.id,
@@ -45,7 +47,7 @@ export function summarize(nodes: Node[]) {
       });
     else if (n.snapshot.gpu_status && n.snapshot.gpu_status !== 'ok')
       issues.push({ key: `${n.id}-collect`, title: 'GPU 采集受限', detail: n.name, node: n });
-    const absent = Math.max(0, n.expected - gpus.length);
+    const absent = missingCount(n);
     missing += absent;
     if (absent && n.online)
       issues.push({
@@ -74,16 +76,16 @@ export function summarize(nodes: Node[]) {
         utilSum += g.util;
         utilCount++;
       }
+      if (n.online && g.status === 'ok' && g.process_status === 'ok') {
+        occupancyCount++;
+        if (g.processes?.length) occupiedCount++;
+      }
       if (state === 'attention' || state === 'unknown')
         issues.push({
           key: `${n.id}-${g.uuid}`,
           node: n,
           gpu: g,
-          title: bad(g)
-            ? '采集或健康异常'
-            : state === 'unknown'
-              ? '采集信息不完整'
-              : `温度偏高 · ${g.temperature}°C`,
+          title: state === 'attention' ? faultReason(g) : '采集信息不完整',
           detail: `${n.name} · GPU ${g.index}`,
         });
     }
@@ -97,5 +99,8 @@ export function summarize(nodes: Node[]) {
     online: nodes.filter((n) => n.online).length,
     util: utilCount ? utilSum / utilCount : null,
     utilCount,
+    occupiedCount,
+    occupancyCount,
+    occupancy: occupancyCount ? (occupiedCount / occupancyCount) * 100 : null,
   };
 }

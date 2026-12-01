@@ -21,9 +21,10 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../api/client';
-import { users, idle, bad, capacityKey, capacityLabel } from '../features/gpu/status';
+import { users, idle, bad, issueLabels, matchesIssue, detectedGPUs, missingCount, capacityKey, capacityLabel } from '../features/gpu/status';
 import { Login } from '../features/auth/Login';
 import { NodeCard } from '../features/nodes/NodeCard';
+import { IncidentLog } from '../features/gpu/IncidentLog';
 import { GPUDetail } from '../features/gpu/GPUDetail';
 import { Enrollment } from '../features/nodes/Enrollment';
 import { Settings } from '../features/settings/Settings';
@@ -34,6 +35,7 @@ import { useSession } from '../features/auth/useSession';
 import { useNodes } from '../features/nodes/useNodes';
 import { Dashboard } from '../features/dashboard/Dashboard';
 import { HeaderClock } from '../components/HeaderClock';
+import { OccupancyTimeline } from '../features/timeline/OccupancyTimeline';
 
 export function App() {
   const { user, ready, signIn, signOut } = useSession();
@@ -56,12 +58,12 @@ export function App() {
     document.documentElement.classList.toggle('dark', dark);
     localStorage.setItem('gpu-theme', dark ? 'dark' : 'light');
   }, [dark]);
-  const all = nodes.flatMap((n) => (n.snapshot.gpus || []).map((g) => ({ g, n })));
+  const all = nodes.flatMap((n) => detectedGPUs(n).map((g) => ({ g, n })));
   const online = nodes.filter((n) => n.online).length;
   const available = all.filter(({ g, n }) => idle(g, n)).length;
   const faults = all.filter(({ g, n }) => n.online && bad(g)).length;
   const missing = nodes.reduce(
-    (sum, n) => sum + (n.online ? Math.max(0, n.expected - (n.snapshot.gpus || []).length) : 0),
+    (sum, n) => sum + (n.online ? missingCount(n) : 0),
     0,
   );
   const models = [...new Set(all.map(({ g }) => g.name))].sort();
@@ -89,7 +91,8 @@ export function App() {
                 (!capacity || capacityKey(g) === capacity) &&
                 (status === 'all' ||
                   (status === 'idle' && idle(g, n)) ||
-                  (status === 'fault' && bad(g)) ||
+                  (status === 'fault' && n.online && bad(g)) ||
+                  (status.startsWith('issue-') && n.online && matchesIssue(g, status)) ||
                   (status === 'offline' && !n.online)) &&
                 (Number(free) === 0 ||
                   (g.memory_total != null &&
@@ -162,6 +165,8 @@ export function App() {
             ['dashboard', '集群概览', LayoutGrid],
             ['overview', '资源查询', Search],
             ['stats', '使用统计', ChartNoAxesCombined],
+            ['timeline', '时间轴', Clock3],
+            ['incidents', '异常日志', ShieldCheck],
             ...(user.role === 'admin' ? [['settings', '节点管理', Settings2]] : []),
           ].map(([id, title, Icon]) => {
             const I = Icon as typeof LayoutGrid;
@@ -202,7 +207,13 @@ export function App() {
                   监控面板 <ChevronRight size={14} />
                 </span>
                 <strong>
-                  {page === 'overview' ? '资源查询' : page === 'stats' ? '使用统计' : '节点管理'}
+                  {page === 'overview'
+                    ? '资源查询'
+                    : page === 'stats'
+                      ? '使用统计'
+                      : page === 'timeline'
+                        ? '时间轴'
+                        : page === 'incidents' ? '异常日志' : '节点管理'}
                 </strong>
               </>
             )}
@@ -226,21 +237,25 @@ export function App() {
                   ? '集群概览'
                   : page === 'overview'
                     ? '资源查询'
-                    : page === 'stats'
-                      ? '使用统计'
-                      : '连接你的计算节点。'}
+                    : page === 'timeline'
+                      ? '时间轴'
+                      : page === 'stats'
+                        ? '使用统计'
+                        : page === 'incidents' ? '异常日志' : '连接你的计算节点。'}
               </h1>
               <p>
                 {page === 'dashboard'
                   ? '快速了解集群状态，查找可用 GPU，掌握运行健康情况。'
                   : page === 'overview'
                     ? '节点状态与 GPU 使用情况'
-                    : page === 'stats'
-                      ? '查看用户的 GPU 占用卡时。'
-                      : '一次接入，持续上报。所有采集均以普通用户权限运行。'}
+                    : page === 'timeline'
+                      ? '按机器和 GPU 回看用户占用、计算与显存使用趋势。'
+                      : page === 'stats'
+                        ? '查看用户的 GPU 占用卡时。'
+                        : page === 'incidents' ? '按节点和显卡记录异常。持续异常保留一条，解除后保留 30 天。' : '一次接入，持续上报。所有采集均以普通用户权限运行。'}
               </p>
             </div>
-            {user.role === 'admin' && page !== 'dashboard' && (
+            {user.role === 'admin' && page === 'settings' && (
               <Button
                 onClick={() => {
                   setCode('');
@@ -399,6 +414,9 @@ export function App() {
                   <option value="idle">空闲</option>
                   <option value="fault">采集或健康异常</option>
                   <option value="offline">节点离线</option>
+                  {Object.entries(issueLabels).map(([key, text]) => (
+                    <option key={key} value={'issue-' + key}>{text}</option>
+                  ))}
                 </Select>
                 <Select
                   aria-label="剩余显存筛选"
@@ -436,18 +454,14 @@ export function App() {
                         ? '调整筛选条件，查看其他资源。'
                         : '添加节点后，使用普通用户在服务器运行客户端即可。'}
                     </p>
-                    {!nodes.length && user.role === 'admin' && (
-                      <Button onClick={() => setAdd(true)}>
-                        <Plus size={16} />
-                        添加节点
-                      </Button>
-                    )}
                   </div>
                 )}
               </div>
             </>
           )}
+          {page === 'incidents' && <IncidentLog nodes={nodes} />}
           {page === 'stats' && <UserStats nodes={nodes} models={models} request={api} />}
+          {page === 'timeline' && <OccupancyTimeline nodes={nodes} />}
           {page === 'settings' && user.role === 'admin' && (
             <Settings
               nodes={nodes}

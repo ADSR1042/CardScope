@@ -45,7 +45,10 @@ def ensure_running(config_path, action="start"):
                     if time.monotonic() >= deadline:
                         raise RuntimeError("Process did not stop; refusing to replace its binary")
                     time.sleep(0.1)
-            pidfile.unlink(missing_ok=True)
+            try:
+                pidfile.unlink()
+            except FileNotFoundError:
+                pass
             return 0
         maintenance = config.get("maintenance")
         if maintenance and pathlib.Path(maintenance).exists():

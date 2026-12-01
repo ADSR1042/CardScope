@@ -60,6 +60,14 @@ func (h *Hub) api(w http.ResponseWriter, r *http.Request) {
 		h.nodes(w)
 		return
 	}
+	if path == "/incidents" && r.Method == "GET" {
+		h.incidentLog(w, r)
+		return
+	}
+	if path == "/timeline" && r.Method == "GET" {
+		h.timeline(w, r)
+		return
+	}
 	if path == "/history" && r.Method == "GET" {
 		h.history(w, r)
 		return

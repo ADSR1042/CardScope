@@ -30,7 +30,7 @@ func queryRange(r *http.Request) (int64, int64, int64) {
 func (h *Hub) history(w http.ResponseWriter, r *http.Request) {
 	from, to, res := queryRange(r)
 	q := r.URL.Query()
-	rows, e := h.DB.Query(`
+	rows, e := h.readers.Query(`
 		SELECT bucket, weighted, util_valid, memory_sum, memory_valid
 		FROM rollups
 		WHERE node = ?

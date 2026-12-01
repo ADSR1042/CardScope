@@ -1,6 +1,6 @@
 import { Select } from '../../components/ui/select';
 import { formatTime } from '../../lib/time';
-import { label } from './status';
+import { label, issueDetails, issueTone } from './status';
 import { useEffect, useState } from 'react';
 import { Activity } from 'lucide-react';
 import {
@@ -59,6 +59,11 @@ export function GPUDetail({ g, node }: { g: GPU; node: Node }) {
       </div>
       <DialogTitle className="dialog-title">{g.name}</DialogTitle>
       <DialogDescription className="mono muted">{g.uuid}</DialogDescription>
+      {issueDetails(g).map((issue) => (
+        <p key={issue.code}>
+          <Badge tone={issueTone(g)}>{issue.category}</Badge>{' '}{issue.evidence}
+        </p>
+      ))}
       <div className="drawer-metrics">
         {[
           ['利用率', `${fmt(g.util)} %`],
@@ -164,7 +169,7 @@ export function GPUDetail({ g, node }: { g: GPU; node: Node }) {
         <div className="event" key={`${e.at}/${i}`}>
           <span className={'event-dot' + (e.kind === 'started' ? '' : ' failed')} />
           <div>
-            {e.kind === 'started' ? '开始采集' : '采集失败'}
+            {e.kind === 'started' ? '开始采集' : e.kind === 'missing' ? '设备未检测到' : '采集失败'}
             <small>{when(e.at)}</small>
           </div>
         </div>

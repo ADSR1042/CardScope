@@ -13,14 +13,15 @@ import (
 // nvml 保存运行时加载的函数入口，无需客户端安装 CUDA Toolkit 或 C 编译器。
 // 函数签名和下方结构体布局必须与对应版本的 NVML C ABI 一致。
 type nvml struct {
-	lib     uintptr
-	init    func() int32
-	close   func() int32
-	count   func(*uint32) int32
-	byIndex func(uint32, *uintptr) int32
-	byUUID  func(string, *uintptr) int32
-	name    func(uintptr, *byte, uint32) int32
-	uuid    func(uintptr, *byte, uint32) int32
+	getFields func(uintptr, int32, *nvmlFieldValue) int32
+	lib       uintptr
+	init      func() int32
+	close     func() int32
+	count     func(*uint32) int32
+	byIndex   func(uint32, *uintptr) int32
+	byUUID    func(string, *uintptr) int32
+	name      func(uintptr, *byte, uint32) int32
+	uuid      func(uintptr, *byte, uint32) int32
 }
 
 // bind 把缺少符号时的绑定 panic 转为错误，使旧驱动缺少可选查询时可以降级。
@@ -63,8 +64,49 @@ func openNVML() (*nvml, error) {
 	n.byUUID, _ = bind[func(string, *uintptr) int32](lib, "nvmlDeviceGetHandleByUUID")
 	n.name, _ = bind[func(uintptr, *byte, uint32) int32](lib, "nvmlDeviceGetName")
 	n.uuid, _ = bind[func(uintptr, *byte, uint32) int32](lib, "nvmlDeviceGetUUID")
+	n.getFields, _ = bind[func(uintptr, int32, *nvmlFieldValue) int32](lib, "nvmlDeviceGetFieldValues")
 	return n, nil
 }
+
+// nvmlFieldValue mirrors nvmlFieldValue_t. Its final union is eight bytes.
+type nvmlFieldValue struct {
+	FieldID, ScopeID   uint32
+	Timestamp, Latency int64
+	ValueType, Result  int32
+	Value              uint64
+}
+
+func (n *nvml) recoveryAction(handle uintptr) string {
+	if n.getFields == nil {
+		return ""
+	}
+	// NVML_FI_DEV_GET_GPU_RECOVERY_ACTION returns an unsigned int.
+	field := nvmlFieldValue{FieldID: 230}
+	if n.getFields(handle, 1, &field) != 0 || field.Result != 0 || field.ValueType != 1 {
+		return ""
+	}
+	switch uint32(field.Value) {
+	case 0:
+		return ""
+	case 1:
+		return "reset_required"
+	case 2:
+		return "reboot_required"
+	case 3:
+		return "drain_p2p"
+	case 4:
+		return "drain_reset"
+	case 5:
+		return "recover_imex"
+	case 6:
+		return "bus_reset"
+	case 7:
+		return "system_reboot"
+	default:
+		return "recovery_required"
+	}
+}
+
 func nvStatus(rc int32) string {
 	switch rc {
 	case 0:
@@ -75,8 +117,12 @@ func nvStatus(rc int32) string {
 		return "permission_denied"
 	case 6:
 		return "not_found"
+	case 10:
+		return "uncorrectable_ecc"
 	case 15:
 		return "gpu_lost"
+	case 16:
+		return "reset_required"
 	default:
 		return fmt.Sprintf("nvml_error_%d", rc)
 	}
@@ -113,13 +159,14 @@ func (n *nvml) inventory() ([]model.GPU, error) {
 	out := []model.GPU{}
 	for i := uint32(0); i < count; i++ {
 		var h uintptr
-		if n.byIndex(i, &h) != 0 {
-			continue
+		if rc := n.byIndex(i, &h); rc != 0 {
+			return nil, fmt.Errorf("incomplete GPU inventory at index %d: %s", i, nvStatus(rc))
 		}
 		u := nvText(n.uuid, h)
-		if u != "" {
-			out = append(out, model.GPU{UUID: u, Index: int(i), Name: nvText(n.name, h)})
+		if u == "" {
+			return nil, fmt.Errorf("incomplete GPU inventory: no UUID at index %d", i)
 		}
+		out = append(out, model.GPU{UUID: u, Index: int(i), Name: nvText(n.name, h)})
 	}
 	return out, nil
 }
@@ -215,6 +262,9 @@ func (n *nvml) gpu(uuid string) (model.GPU, error) {
 			}
 		}
 	}
+	if action := n.recoveryAction(h); action != "" {
+		g.Fields["health"] = action
+	}
 	var cur, pending uint32
 	mig := false
 	if f, e := bind[func(uintptr, *uint32, *uint32) int32](n.lib, "nvmlDeviceGetMigMode"); e == nil && f(h, &cur, &pending) == 0 && cur == 1 {
@@ -232,6 +282,7 @@ func (n *nvml) gpu(uuid string) (model.GPU, error) {
 	if f, e := bind[func(uintptr, *uint32, unsafe.Pointer) int32](n.lib, "nvmlDeviceGetComputeRunningProcesses"); e == nil {
 		rc := f(h, &count, unsafe.Pointer(&arr[0]))
 		g.ProcessStatus = nvStatus(rc)
+		g.Fields["processes"] = g.ProcessStatus
 		if rc == 0 && count <= 4096 {
 			for _, p := range arr[:count] {
 				var m *float64

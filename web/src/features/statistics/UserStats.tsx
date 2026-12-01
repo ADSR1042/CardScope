@@ -130,7 +130,7 @@ export function UserStats({
           }}
         >
           <Download size={15} />
-          导出
+          导出用户 × 节点卡时
         </Button>
       </div>
       {period === 'custom' && (
@@ -146,7 +146,7 @@ export function UserStats({
         </div>
       )}
       <div className="section-line">
-        <span className="muted tiny">{range}</span>
+        <span className="muted tiny">{range} · 导出按用户和节点汇总，1 张卡占用 1 小时 = 1 GPU·h</span>
         <Select aria-label="统计排序" value={sort} onChange={(e) => setSort(e.target.value)}>
           <option value="hours">占用卡时：从高到低</option>
           <option value="name">按用户名</option>

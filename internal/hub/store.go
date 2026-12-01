@@ -6,6 +6,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	_ "modernc.org/sqlite"
+	"net/url"
+	"path/filepath"
+	"strings"
 )
 
 // 存储分为三层：samples/points 保存原始观测，edges 保存相邻观测的积分贡献，
@@ -94,6 +97,12 @@ CREATE TABLE IF NOT EXISTS rollups (
     PRIMARY KEY (node, uuid, user_id, res, bucket)
 );
 CREATE INDEX IF NOT EXISTS rollups_time ON rollups(res,bucket);
+CREATE TABLE IF NOT EXISTS gpu_incidents (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, node TEXT NOT NULL, uuid TEXT NOT NULL, gpu_index INTEGER NOT NULL,
+ reason TEXT NOT NULL, opened INTEGER NOT NULL, ended INTEGER, prior INTEGER NOT NULL, temp REAL, ecc REAL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS gpu_incidents_active ON gpu_incidents(node,uuid,reason) WHERE ended IS NULL;
+CREATE INDEX IF NOT EXISTS gpu_incidents_node ON gpu_incidents(node,id);
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     node TEXT,
@@ -119,13 +128,16 @@ ON CONFLICT (node, uuid, user_id, res, bucket) DO UPDATE SET
 `
 
 func openStore(path string) (*sql.DB, error) {
-	db, e := sql.Open("sqlite", path)
+	// Apply connection-local pragmas through the DSN so every pooled SQLite
+	// connection gets the same busy-timeout and foreign-key settings.
+	db, e := sql.Open("sqlite", storeDSN(path, false))
 	if e != nil {
 		return nil, e
 	}
-	// 小规模部署使用单连接简化 SQLite 写入竞争。事务内必须使用 tx，
-	// 不能再通过 db 申请连接，否则会等待自己占用的唯一连接。
+	// A single writer connection serializes all writes, including login/logout.
+	// Read-only requests use a separate WAL pool.
 	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
 	statements := []string{
 		"PRAGMA journal_mode=WAL",
 		"PRAGMA busy_timeout=5000",
@@ -161,6 +173,18 @@ func openStore(path string) (*sql.DB, error) {
 			return nil, e
 		}
 	}
+	// Create after the legacy attribution_valid column migration.
+	if _, e = db.Exec(`CREATE INDEX IF NOT EXISTS rollups_stats_covering ON rollups(
+        res,bucket,node,uuid,user_id,user_name,occupied,weighted,occupancy_valid,util_valid,attribution_valid
+    )`); e != nil {
+		db.Close()
+		return nil, e
+	}
+	// The covering index supersedes this prefix index from earlier releases.
+	if _, e = db.Exec("DROP INDEX IF EXISTS rollups_stats_lookup"); e != nil {
+		db.Close()
+		return nil, e
+	}
 	var hasTags int
 	if e = db.QueryRow("SELECT count(*) FROM pragma_table_info('nodes') WHERE name='tags'").Scan(&hasTags); e == nil && hasTags == 0 {
 		_, e = db.Exec("ALTER TABLE nodes ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'")
@@ -175,3 +199,36 @@ func openStore(path string) (*sql.DB, error) {
 // hash 用于高熵随机令牌和事件指纹；登录密码另用 bcrypt，不能用此函数代替。
 func hash(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
 func marshal(v any) string { b, _ := json.Marshal(v); return string(b) }
+
+// storeDSN escapes filenames and applies connection-local settings on every open.
+func storeDSN(path string, readOnly bool) string {
+	absolute, _ := filepath.Abs(path)
+	uriPath := filepath.ToSlash(absolute)
+	if !strings.HasPrefix(uriPath, "/") {
+		uriPath = "/" + uriPath
+	}
+	u := url.URL{Scheme: "file", Path: uriPath}
+	q := url.Values{}
+	q.Add("_pragma", "busy_timeout=5000")
+	q.Add("_pragma", "foreign_keys=ON")
+	if readOnly {
+		q.Set("mode", "ro")
+		q.Add("_pragma", "query_only=ON")
+	}
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+func openReaders(path string) (*sql.DB, error) {
+	db, err := sql.Open("sqlite", storeDSN(path, true))
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(4)
+	db.SetMaxIdleConns(4)
+	if err = db.Ping(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return db, nil
+}

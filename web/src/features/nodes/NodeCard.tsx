@@ -1,4 +1,4 @@
-import { users, idle, bad, label } from '../gpu/status';
+import { users, idle, bad, detectedGPUs, faultReason, issueTone } from '../gpu/status';
 import { useState } from 'react';
 import {
   ArrowDown,
@@ -27,12 +27,14 @@ export function NodeCard({
 }) {
   const [expanded, setExpanded] = useState(false),
     [collapsed, setCollapsed] = useState(true);
-  const cards = fullNode.snapshot.gpus || [];
+  const cards = detectedGPUs(fullNode);
+  const detectedCount = cards.length;
+  const faults = cards.filter(bad).length;
   const idleCards = cards.filter((g) => idle(g, fullNode)).length;
   const busyCards = cards.filter(
-    (g) => fullNode.online && g.status === 'ok' && g.process_status === 'ok' && !idle(g, fullNode),
+    (g) => fullNode.online && !bad(g) && g.process_status === 'ok' && !idle(g, fullNode),
   ).length;
-  const unknownCards = cards.length - idleCards - busyCards;
+  const unknownCards = cards.length - idleCards - busyCards - faults;
   const powered = cards.filter((g) => fullNode.online && g.status === 'ok' && g.power != null);
   const totalPower = powered.reduce((sum, g) => sum + g.power!, 0);
   const s = n.snapshot.system;
@@ -78,9 +80,9 @@ export function NodeCard({
             </h3>
             <p>
               {n.snapshot.hostname || '等待客户端连接'} <span>·</span>{' '}
-              {n.snapshot.gpus?.length || 0} 张 GPU{' '}
-              {n.expected > (n.snapshot.gpus?.length || 0) && (
-                <span className="error-text"> / 预期 {n.expected} 张</span>
+              {detectedCount} 张 GPU{' '}
+              {fullNode.expected > detectedCount && (
+                <span className="error-text"> / 预期 {fullNode.expected} 张</span>
               )}
             </p>
             {!!n.tags?.length && (
@@ -101,6 +103,7 @@ export function NodeCard({
           <span>
             占用 <strong>{busyCards}</strong>
           </span>
+          {faults > 0 && <span>异常 <strong>{faults}</strong></span>}
           {unknownCards > 0 && (
             <span>
               未知 <strong>{unknownCards}</strong>
@@ -136,7 +139,7 @@ export function NodeCard({
             return (
               <button className="gpu-row" key={g.uuid} onClick={() => onGPU(g)}>
                 <div className="gpu-name">
-                  <span className="gpu-index">{String(g.index).padStart(2, '0')}</span>
+                  <span className="gpu-index">{g.status === 'not_detected' ? '缺失' : String(g.index).padStart(2, '0')}</span>
                   <span>
                     <strong>{g.name.replace('NVIDIA ', '')}</strong>
                     <small>
@@ -191,7 +194,7 @@ export function NodeCard({
                       !n.online
                         ? 'neutral'
                         : bad(g)
-                          ? 'red'
+                          ? issueTone(g)
                           : free
                             ? 'green'
                             : g.process_status !== 'ok'
@@ -202,7 +205,7 @@ export function NodeCard({
                     {!n.online
                       ? '数据过期'
                       : bad(g)
-                        ? label(g.status === 'ok' ? '健康告警' : g.status)
+                        ? faultReason(g)
                         : free
                           ? '空闲'
                           : g.process_status !== 'ok'

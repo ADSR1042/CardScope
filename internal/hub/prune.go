@@ -36,6 +36,7 @@ func prune(db *sql.DB) error {
 		},
 		{q: "DELETE FROM points WHERE at<?", n: now - 48*3600000},
 		{q: "DELETE FROM samples WHERE at<?", n: now - 48*3600000},
+		{q: "DELETE FROM gpu_incidents WHERE ended<?", n: now - 30*86400000},
 		{q: "DELETE FROM events WHERE at<?", n: now - 30*86400000},
 		{q: "DELETE FROM rollups WHERE res=60000 AND bucket<?", n: now - 30*86400000},
 		{q: "DELETE FROM rollups WHERE res=3600000 AND bucket<?", n: now - 500*86400000},

@@ -8,7 +8,7 @@ import (
 func (h *Hub) events(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	// 旧的正常/进程变动事件不再展示；保留历史失败记录。
-	rows, e := h.DB.Query(`
+	rows, e := h.readers.Query(`
 		SELECT at, kind, detail
 		FROM events
 		WHERE node = ?

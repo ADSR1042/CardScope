@@ -1,7 +1,9 @@
 package hub
 
 import (
+	"encoding/csv"
 	"encoding/json"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -51,5 +53,40 @@ func TestUserStatsViewAndExport(t *testing.T) {
 	missingCardCount := !strings.Contains(csv, "使用卡数")
 	if missingAlice || unexpectedBob || unexpectedLegacyColumn || missingCardCount {
 		t.Fatal(csv)
+	}
+}
+
+func TestUserExportReadableNodesAndSeparateAccounts(t *testing.T) {
+	rows := []statRow{
+		{Node: "n1", UUID: "a", UserID: "1", User: "alice", Occupied: 2, OccupancyValid: 1800, Expected: 3600},
+		{Node: "n1", UUID: "b", UserID: "1", User: "alice", Occupied: 3, OccupancyValid: 3600, Expected: 3600},
+		{Node: "n2", UUID: "c", UserID: "99", User: "alice", Occupied: 1, OccupancyValid: 3600, Expected: 3600},
+		{Node: "n2", UUID: "c", UserID: "2", User: "bob", Occupied: 10},
+		{Node: "n1", UUID: "a", Occupied: 50},
+	}
+	w := httptest.NewRecorder()
+	writeUserStatsCSV(w, groupUserStats(rows), map[string]string{"n1": "A6000", "n2": "30902"}, 0, 3600000)
+	records, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(w.Body.String(), "\ufeff"))).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 4 {
+		t.Fatal(records)
+	}
+	a, b := records[1], records[2]
+	if a[0] != "alice" || a[1] != "30902" || a[2] != "99" || a[3] != "1.000000" {
+		t.Fatal(a)
+	}
+	if b[0] != "alice" || b[1] != "A6000" || b[3] != "5.000000" || b[4] != "2" || b[5] != "75.00" {
+		t.Fatal(b)
+	}
+	if b[6] != "1970-01-01 08:00:00" || b[7] != "1970-01-01 09:00:00" || b[8] != "n1" || b[9] != "0" || b[10] != "3600000" {
+		t.Fatal(b)
+	}
+	w = httptest.NewRecorder()
+	writeUserStatsCSV(w, []userStat{{Node: "missing", User: "=bad", UID: "1"}, {Node: "n1", User: "z", UID: "2"}}, map[string]string{"n1": "=badnode"}, 0, 1)
+	records, err = csv.NewReader(strings.NewReader(strings.TrimPrefix(w.Body.String(), "\ufeff"))).ReadAll()
+	if err != nil || records[1][0] != "'=bad" || records[1][1] != "missing" || records[2][1] != "'=badnode" {
+		t.Fatal(records, err)
 	}
 }
