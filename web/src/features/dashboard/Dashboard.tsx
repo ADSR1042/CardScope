@@ -187,12 +187,12 @@ function ClusterTrend({
         </Select>
       </div>
       <div className="dash-trend-value">
-        <span>当前 GPU 平均利用率</span>
+        <span className="trend-key">平均利用率</span>
         <strong>{util == null ? '—' : `${fmt(util)}%`}</strong>
       </div>
       <div className="dash-trend-value dash-occupancy-value">
-        <span>
-          当前 GPU 占用率{' '}
+        <span className="trend-key">
+          占用率{' '}
           <small>
             （{occupiedCount} / {occupancyCount} 张）
           </small>
@@ -382,16 +382,15 @@ function ClusterTrend({
         <div className="dash-chart-empty">
           <Activity size={24} />
           <span>{loaded ? '暂无历史数据' : '正在加载趋势…'}</span>
-          <small>采集后将逐步形成利用率与占用率曲线</small>
         </div>
       )}
       {last > 0 && hasData && (
         <div className="dash-zoom-controls">
-          <small>
-            {zoomed
-              ? `${formatDateTime(points[start].at)} – ${formatDateTime(points[end].at)} · 左键拖动平移`
-              : '滚轮缩放 · 左键拖选放大 · 双击复位'}
-          </small>
+          {zoomed && (
+            <small className="trend-window">
+              {formatDateTime(points[start].at)} – {formatDateTime(points[end].at)}
+            </small>
+          )}
           <button
             type="button"
             className="dash-link"
@@ -420,21 +419,13 @@ function ClusterTrend({
           </button>
         </div>
       )}
-      <div className="dash-trend-legend" aria-label="曲线图例">
-        <span>
-          <i />
-          平均利用率
-        </span>
-        <span>
-          <i className="occupancy" />
-          占用率
-        </span>
-      </div>
-      <p className="dash-footnote">
-        利用率：{count} 张卡有效采样 · 占用率：有计算进程的卡 / 可判断的卡
-        <br />
-        离线及未知状态不计入占用率 · 历史按各指标有效采样时长加权
-      </p>
+      <details className="trend-help">
+        <summary>指标说明</summary>
+        <p>
+          平均利用率取自当前 {count}{' '}
+          张有效采样卡。占用率按有计算进程的卡占可判断卡的比例计算，排除离线和未知状态。历史值按有效采样时长加权。
+        </p>
+      </details>
     </section>
   );
 }

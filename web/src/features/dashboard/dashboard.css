@@ -689,13 +689,14 @@
 .dash-zoom-controls {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
   color: var(--muted);
 }
 .dash-zoom-controls button { white-space: nowrap; }
 .dash-zoom-controls button:disabled { opacity: .45; }
-.dash-chart .recharts-brush { touch-action: none; }
+
 .dash-chart {
   height: 156px;
 }
@@ -721,23 +722,15 @@
 .dash-occupancy-value small {
   font-size: 11px;
 }
-.dash-trend-legend {
-  display: flex;
-  justify-content: center;
-  gap: 20px;
-  color: var(--muted);
-  font-size: 11px;
-  margin-top: 8px;
-}
-.dash-trend-legend span {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.dash-trend-legend i {
-  width: 18px;
-  border-top: 2px solid var(--accent);
-}
-.dash-trend-legend i.occupancy {
-  border-top: 2px dashed var(--dash-occupancy);
+.trend-key { display: inline-flex; align-items: center; gap: 6px; }
+.trend-key::before { content: ''; width: 18px; border-top: 2px solid var(--accent); }
+.dash-occupancy-value .trend-key::before { border-top: 2px dashed var(--dash-occupancy); }
+.trend-window { margin-right: auto; }
+.trend-help { color: var(--muted); font-size: 12px; }
+.trend-help summary { cursor: pointer; width: fit-content; }
+.trend-help p { margin: 4px 0 0; line-height: 1.6; }
+@media (max-width: 640px), (pointer: coarse) {
+  .dash-zoom-controls button { min-width: 44px; min-height: 44px; }
+  .trend-help summary { min-height: 44px; align-content: center; }
+  .trend-window { flex-basis: 100%; }
 }
