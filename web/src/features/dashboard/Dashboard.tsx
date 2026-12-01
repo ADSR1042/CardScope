@@ -1,5 +1,5 @@
 import { formatDateTime, formatTime } from '../../lib/time';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   ArrowRight,
@@ -15,7 +15,6 @@ import {
 import {
   Area,
   AreaChart,
-  Brush,
   CartesianGrid,
   ResponsiveContainer,
   Tooltip,
@@ -72,6 +71,57 @@ function ClusterTrend({
   const start = selection && last > 0 ? Math.min(last - 1, indexAt(selection[0])) : 0;
   const end = selection && last > 0 ? Math.max(start + 1, indexAt(selection[1])) : last;
   const zoomed = start > 0 || end < last;
+  const chart = useRef<HTMLDivElement>(null);
+  const hasData = !error && points.some((p) => p.util != null || p.occupancy != null);
+  const zoom = useCallback(
+    (factor: number, anchor: number) => {
+      if (last < 2) return;
+      setSelection((previous) => {
+        const nearest = (at: number) =>
+          Math.max(0, Math.min(last, Math.round((at - points[0].at) / step)));
+        const left = previous ? Math.min(last - 1, nearest(previous[0])) : 0;
+        const right = previous ? Math.max(left + 1, nearest(previous[1])) : last;
+        const span = right - left;
+        const width = Math.min(
+          last,
+          Math.max(1, factor < 1 ? Math.floor(span * factor) : Math.ceil(span * factor)),
+        );
+        if (width === span) return previous;
+        if (width === last) return null;
+        const first = Math.min(
+          last - width,
+          Math.max(0, Math.round(left + (span - width) * anchor)),
+        );
+        return [points[first].at, points[first + width].at];
+      });
+    },
+    [last, points, step],
+  );
+  useEffect(() => {
+    const element = chart.current;
+    if (!element || !hasData || last < 2) return;
+    function wheel(event: WheelEvent) {
+      const box = element?.querySelector('.recharts-cartesian-grid')?.getBoundingClientRect();
+      if (
+        !box?.width ||
+        event.clientX < box.left ||
+        event.clientX > box.right ||
+        event.clientY < box.top ||
+        event.clientY > box.bottom ||
+        !event.deltaY
+      )
+        return;
+      event.preventDefault();
+      const pixels =
+        event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? box.height : 1);
+      zoom(
+        Math.exp(Math.max(-1, Math.min(1, pixels * 0.0025))),
+        (event.clientX - box.left) / box.width,
+      );
+    }
+    element.addEventListener('wheel', wheel, { passive: false });
+    return () => element.removeEventListener('wheel', wheel);
+  }, [zoom, hasData, last]);
   const ticks = points
     .slice(start, end + 1)
     .filter((_, i) => i % Math.max(1, Math.ceil((end - start) / 4)) === 0 || i === end - start)
@@ -147,10 +197,13 @@ function ClusterTrend({
             重新加载
           </button>
         </div>
-      ) : points.some((p) => p.util != null || p.occupancy != null) ? (
-        <div className="dash-chart">
+      ) : hasData ? (
+        <div className="dash-chart" ref={chart}>
           <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={points} margin={{ top: 8, right: 8, bottom: 0, left: -24 }}>
+            <AreaChart
+              data={points.slice(start, end + 1)}
+              margin={{ top: 8, right: 8, bottom: 0, left: -24 }}
+            >
               <CartesianGrid vertical={false} stroke="var(--border)" />
               <XAxis
                 type="number"
@@ -216,36 +269,6 @@ function ClusterTrend({
                 isAnimationActive={false}
                 dot={false}
               />
-              <Brush
-                dataKey="at"
-                height={24}
-                travellerWidth={10}
-                ariaLabel="时间轴缩放手柄，可用左右方向键调整"
-                startIndex={start}
-                endIndex={end}
-                stroke="var(--accent)"
-                fill="var(--panel)"
-                tickFormatter={formatDateTime}
-                onChange={({ startIndex, endIndex }) => {
-                  if (startIndex == null || endIndex == null || endIndex <= startIndex) return;
-                  setSelection(
-                    startIndex === 0 && endIndex === last
-                      ? null
-                      : [points[startIndex].at, points[endIndex].at],
-                  );
-                }}
-              >
-                <AreaChart>
-                  <Area
-                    dataKey="util"
-                    stroke="var(--accent)"
-                    fill="var(--accent)"
-                    fillOpacity={0.16}
-                    isAnimationActive={false}
-                    dot={false}
-                  />
-                </AreaChart>
-              </Brush>
             </AreaChart>
           </ResponsiveContainer>
         </div>
@@ -256,13 +279,31 @@ function ClusterTrend({
           <small>采集后将逐步形成利用率与占用率曲线</small>
         </div>
       )}
-      {last > 0 && !error && points.some((p) => p.util != null || p.occupancy != null) && (
+      {last > 0 && hasData && (
         <div className="dash-zoom-controls">
           <small>
             {zoomed
               ? `${formatDateTime(points[start].at)} – ${formatDateTime(points[end].at)}`
-              : '拖动时间条两端缩放，拖动选区平移'}
+              : '在曲线上滚动鼠标滚轮缩放'}
           </small>
+          <button
+            type="button"
+            className="dash-link"
+            aria-label="放大趋势"
+            disabled={end - start <= 1}
+            onClick={() => zoom(0.75, 0.5)}
+          >
+            ＋
+          </button>
+          <button
+            type="button"
+            className="dash-link"
+            aria-label="缩小趋势"
+            disabled={!zoomed}
+            onClick={() => zoom(1 / 0.75, 0.5)}
+          >
+            －
+          </button>
           <button
             type="button"
             className="dash-link"
